@@ -143,13 +143,13 @@ class ImageList(QListWidget):
         item = self._item_for(path_str)
         if item is None:
             return
-        qimg = self._cache.get(path_str)
-        if qimg is None:
-            return
         if self._is_edited(path_str):
             self._edited.add(path_str)
         else:
             self._edited.discard(path_str)
+        qimg = self._cache.get(path_str)
+        if qimg is None:
+            return  # marker will be composed when the thumb arrives
         self._paint_item(item, qimg)
 
     def _is_edited(self, path_str: str) -> bool:

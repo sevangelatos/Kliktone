@@ -114,6 +114,9 @@ class ExportDialog(QDialog):
     def _on_downscale_toggled(self, on: bool) -> None:
         self._cap.setEnabled(on)
         self._presets.setEnabled(on)
+        if on and self._presets.currentText() == "Original":
+            # "Original" means no downscale; keep label and state consistent
+            self._presets.setCurrentText("Custom")
 
     def _on_cap_changed(self, _value: int) -> None:
         if self._presets.currentText() != "Custom":
@@ -122,7 +125,9 @@ class ExportDialog(QDialog):
     def _on_preset_changed(self, name: str) -> None:
         cap = PRESET_CAPS.get(name)
         if cap is None:
-            self._downscale.setChecked(False)
+            # "Original" means no downscale; "Custom" is the user's own cap
+            if name == "Original":
+                self._downscale.setChecked(False)
         else:
             if not self._downscale.isChecked():
                 self._downscale.setChecked(True)

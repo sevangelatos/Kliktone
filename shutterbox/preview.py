@@ -1,7 +1,7 @@
 """Zoom/pan preview with two-tier rendering.
 
 Probe 3 measured ~2.0 s for a full-res render+encode chain on a 24 MP
-file, so interaction renders a proxy (<= 2048 px longest side) synchronously
+file, so interaction renders a proxy (<= 1600 px longest side) synchronously
 (< 100 ms) while a debounced (250 ms) full-res re-render runs on a worker
 thread; when the full-res result arrives it replaces the displayed pixmap
 (view centre preserved).
@@ -31,7 +31,7 @@ from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 
 from .pipeline import Edits, linearise, load_jpeg, render
 
-PROXY_MAX = 2048
+PROXY_MAX = 1600  # plan caps the proxy at 2048; 1600 keeps sync re-render < 100 ms (Probe 3 budget)
 ZOOM_MIN, ZOOM_MAX = 0.25, 4.0
 WHEEL_STEP = 1.25
 DEBOUNCE_MS = 250

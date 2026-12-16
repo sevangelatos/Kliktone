@@ -321,7 +321,14 @@ class MainWindow(QMainWindow):
     def _persist(self) -> None:
         if self._path is None:
             return
-        save_sidecar(self._path, self._edits)
+        try:
+            save_sidecar(self._path, self._edits)
+        except OSError as exc:
+            # e.g. the folder disappeared underneath the app; the edit still
+            # applies in-session, but the user must hear about the write.
+            self.statusBar().showMessage(
+                f"could not write sidecar for {Path(self._path).name}: {exc}", 8000
+            )
         self._list.refresh_marker(self._path)
         self._preview.set_edits(self._edits)
 
@@ -410,6 +417,7 @@ class MainWindow(QMainWindow):
         targets = self._list.selected_paths() or ([self._path] if self._path else [])
         if not targets:
             return
+        failed = 0
         for target in targets:
             stack = self._stacks.get(target)
             if stack is None:
@@ -418,12 +426,20 @@ class MainWindow(QMainWindow):
                 stack.seed(edits_t)
                 self._stacks[target] = stack
             stack.push(self._copied)
-            save_sidecar(target, stack.current)
+            try:
+                save_sidecar(target, stack.current)
+            except OSError:
+                failed += 1
             self._list.refresh_marker(target)
             if target == self._path:
                 self._edits = stack.current
                 self._preview.set_edits(self._edits)
-        self.statusBar().showMessage(f"Pasted edits to {len(targets)} image(s)", 6000)
+        if failed:
+            self.statusBar().showMessage(
+                f"Pasted edits; could not write {failed} sidecar(s)", 8000
+            )
+        else:
+            self.statusBar().showMessage(f"Pasted edits to {len(targets)} image(s)", 6000)
         self._refresh_edit_ui()
 
     # -- delete ---------------------------------------------------------------------------------

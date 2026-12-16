@@ -11,10 +11,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PIL import Image
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog
 from PySide6.QtCore import QSettings
 
 from shutterbox import exporter
+from shutterbox.exportdialog import ExportDialog
 from shutterbox.mainwindow import MainWindow
 from shutterbox.pipeline import (
     Edits,
@@ -306,6 +307,74 @@ def test_delete_backend_disabled_deletes_nothing(qapp):
 
 
 # -- export into the scanned directory -------------------------------------------------
+def test_paste_after_copy_of_deleted_image(qapp):
+    import shutil
+    import tempfile
+
+    win, d = _window_with(qapp, {"a.jpg": (60, 50, None), "b.jpg": (60, 50, None)})
+    win._trash_root = Path(tempfile.mkdtemp())
+    _select_first(win)  # a
+    win._act_ev_plus.trigger()
+    win._act_copy.trigger()
+    win._act_delete.trigger()  # a gone, b open
+    _wait(lambda: win._path == str(d / "b.jpg"))
+    win._list.clearSelection()
+    QApplication.processEvents()
+    win._act_paste.trigger()
+    edits, _ = load_sidecar(d / "b.jpg")
+    assert edits.exposure_ev == pytest.approx(1.0 / 3.0)
+    assert "Pasted edits to 1 image(s)" in win.statusBar().currentMessage()
+
+
+def test_vanished_dir_edit_reports_status(qapp):
+    import shutil
+
+    win, d = _window_with(qapp, {"a.jpg": (60, 50, None)})
+    _select_first(win)
+    shutil.rmtree(d)
+    win._act_ev_plus.trigger()  # must not traceback
+    QApplication.processEvents()
+    assert "sidecar" in win.statusBar().currentMessage()
+
+
+def test_export_while_picker_armed(qapp, monkeypatch):
+    import tempfile
+
+    win, d = _window_with(qapp, {"a.jpg": (300, 200, None)})
+    _select_first(win)
+    win._act_picker.setChecked(True)
+    win._toggle_picker()
+    assert win._preview.picker_active()
+    monkeypatch.setattr(
+        "shutterbox.mainwindow.ExportDialog.exec", lambda self: QDialog.Accepted
+    )
+    dst = Path(tempfile.mkdtemp())
+    monkeypatch.setattr(
+        ExportDialog, "values", lambda self: {
+            "fmt": "JPEG", "quality": 90, "downscale": False, "cap": None,
+            "dst_dir": dst,
+        }
+    )
+    monkeypatch.setattr(ExportDialog, "remember_destination", lambda self: None)
+    win._export_current()
+    _wait(lambda: not win._export_running)
+    assert list(dst.glob("a.jpg"))
+    assert win._preview.picker_active()  # picker survives the export
+    assert win._act_export.isEnabled()
+
+
+def test_dialog_preset_downscale_consistency(qapp):
+    dlg = ExportDialog("/tmp/x/photo.jpg")
+    dlg._downscale.setChecked(True)  # from the "Original" default
+    QApplication.processEvents()
+    assert dlg._downscale.isChecked()
+    assert dlg._presets.currentText() == "Custom"
+    dlg._presets.setCurrentText("Original")
+    QApplication.processEvents()
+    assert not dlg._downscale.isChecked()
+    assert not dlg._cap.isEnabled()
+
+
 def test_export_into_scan_dir_refreshes_list(qapp):
     win, d = _window_with(qapp, {"a.jpg": (300, 200, None)})
     _select_first(win)
