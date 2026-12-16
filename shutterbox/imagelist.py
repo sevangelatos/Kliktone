@@ -169,3 +169,15 @@ class ImageList(QListWidget):
     def path_of(self, row: int) -> str | None:
         item = self.item(row)
         return item.data(Qt.UserRole) if item is not None else None
+
+    def remove_paths(self, paths: list[str]) -> None:
+        """Remove the items for ``paths`` (used after trashing files)."""
+        for p in paths:
+            item = self._item_for(p)
+            if item is not None:
+                self.takeItem(self.row(item))
+
+    def select_row(self, row: int) -> None:
+        if 0 <= row < self.count():
+            self.setCurrentItem(self.item(row))
+            self.item(row).setSelected(True)

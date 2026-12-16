@@ -341,6 +341,20 @@ class Preview(QGraphicsView):
         return self._picker
 
     # -- accessors ----------------------------------------------------------------
+    def clear(self) -> None:
+        """Drop everything (used when the last image is deleted)."""
+        self._gen += 1
+        self._debounce.stop()
+        self._lin_full = None
+        self._lin_proxy = None
+        self._full_pixmap = None
+        self._item_proxy.setPixmap(QPixmap())
+        self._item_full.setPixmap(QPixmap())
+        self._item_proxy.hide()
+        self._item_full.hide()
+        self._scene.setSceneRect(0, 0, 1, 1)
+        self._path = None
+
     def scale_factor(self) -> float:
         return self._scale
 

@@ -11,8 +11,9 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
+from . import exporter
 from .mainwindow import LAST_DIR_KEY, MainWindow
 
 APP_NAME = "Shutterbox"
@@ -26,6 +27,14 @@ def main(argv: list[str] | None = None) -> int:
 
     win = MainWindow()
     win.show()
+
+    if not exporter.exiftool_available():
+        QMessageBox.warning(
+            win,
+            "exiftool missing",
+            "exiftool was not found on PATH: export will be unavailable "
+            "until it is installed.",
+        )
 
     directory = argv[0] if argv else ""
     if not directory:

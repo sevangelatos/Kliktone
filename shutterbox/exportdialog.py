@@ -1,0 +1,152 @@
+"""Export dialog: format, quality, downscale + presets, destination.
+
+Defaults switch quality with format (JPEG 90 / HEIC 50). The destination
+folder is remembered in QSettings; the initial value is ``<photo-dir>/exports/``.
+Presets set the "largest side" cap; Original disables downscaling.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QRadioButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .exporter import PRESET_CAPS
+
+_LAST_DIR_KEY = "export/last_dir"
+_PRESET_NAMES = ("Original", "6000", "4096", "2048", "1024", "Custom")
+
+
+class ExportDialog(QDialog):
+    def __init__(self, src: str | Path, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(f"Export {Path(src).name}")
+        self._src = Path(src)
+
+        self._rb_jpeg = QRadioButton("JPEG")
+        self._rb_heic = QRadioButton("HEIC")
+        self._rb_jpeg.setChecked(True)
+        fmt_group = QButtonGroup(self)
+        fmt_group.addButton(self._rb_jpeg)
+        fmt_group.addButton(self._rb_heic)
+        fmt_row = QWidget()
+        fl = QHBoxLayout(fmt_row)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.addWidget(self._rb_jpeg)
+        fl.addWidget(self._rb_heic)
+        fl.addStretch(1)
+
+        self._quality = QSpinBox()
+        self._quality.setRange(1, 100)
+        self._quality.setValue(90)
+
+        self._downscale = QCheckBox("Downscale")
+        self._cap = QSpinBox()
+        self._cap.setRange(100, 30000)
+        self._cap.setValue(2048)
+        self._cap.setEnabled(False)
+        self._presets = QComboBox()
+        self._presets.addItems(list(_PRESET_NAMES))
+        self._presets.setCurrentText("Original")
+        self._presets.setEnabled(False)
+        self._downscale.toggled.connect(self._on_downscale_toggled)
+        self._cap.valueChanged.connect(self._on_cap_changed)
+        self._presets.currentTextChanged.connect(self._on_preset_changed)
+
+        down_row = QWidget()
+        dl = QHBoxLayout(down_row)
+        dl.setContentsMargins(0, 0, 0, 0)
+        dl.addWidget(self._downscale)
+        dl.addWidget(QLabel("largest side ≤"))
+        dl.addWidget(self._cap)
+        dl.addWidget(self._presets)
+        dl.addStretch(1)
+
+        self._dest = QLineEdit()
+        last = QSettings().value(_LAST_DIR_KEY, "")
+        initial = str(last) if last else str(self._src.parent / "exports")
+        self._dest.setText(initial)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._on_browse)
+        dest_row = QWidget()
+        dr = QHBoxLayout(dest_row)
+        dr.setContentsMargins(0, 0, 0, 0)
+        dr.addWidget(self._dest)
+        dr.addWidget(browse)
+
+        self._rb_jpeg.toggled.connect(self._on_format_changed)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+
+        form = QFormLayout()
+        form.addRow("Format:", fmt_row)
+        form.addRow("Quality:", self._quality)
+        form.addRow("Downscale:", down_row)
+        form.addRow("Destination:", dest_row)
+
+        outer = QVBoxLayout(self)
+        outer.addLayout(form)
+        outer.addWidget(buttons)
+
+    # -- handlers ---------------------------------------------------------------
+    def _on_format_changed(self) -> None:
+        self._quality.setValue(50 if self._rb_heic.isChecked() else 90)
+
+    def _on_downscale_toggled(self, on: bool) -> None:
+        self._cap.setEnabled(on)
+        self._presets.setEnabled(on)
+
+    def _on_cap_changed(self, _value: int) -> None:
+        if self._presets.currentText() != "Custom":
+            self._presets.setCurrentText("Custom")
+
+    def _on_preset_changed(self, name: str) -> None:
+        cap = PRESET_CAPS.get(name)
+        if cap is None:
+            self._downscale.setChecked(False)
+        else:
+            if not self._downscale.isChecked():
+                self._downscale.setChecked(True)
+            self._cap.blockSignals(True)
+            self._cap.setValue(cap)
+            self._cap.blockSignals(False)
+
+    def _on_browse(self) -> None:
+        directory = QFileDialog.getExistingDirectory(
+            self, "Export destination", self._dest.text() or str(self._src.parent)
+        )
+        if directory:
+            self._dest.setText(directory)
+
+    # -- results ------------------------------------------------------------------
+    def values(self) -> dict:
+        downscale = self._downscale.isChecked()
+        return {
+            "fmt": "HEIC" if self._rb_heic.isChecked() else "JPEG",
+            "quality": self._quality.value(),
+            "downscale": downscale,
+            "cap": self._cap.value() if downscale else None,
+            "dst_dir": Path(self._dest.text()),
+        }
+
+    def remember_destination(self) -> None:
+        QSettings().setValue(_LAST_DIR_KEY, str(self._dest.text()))
