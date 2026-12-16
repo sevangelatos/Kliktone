@@ -1,0 +1,363 @@
+"""Zoom/pan preview with two-tier rendering.
+
+Probe 3 measured ~2.0 s for a full-res render+encode chain on a 24 MP
+file, so interaction renders a proxy (<= 2048 px longest side) synchronously
+(< 100 ms) while a debounced (250 ms) full-res re-render runs on a worker
+thread; when the full-res result arrives it replaces the displayed pixmap
+(view centre preserved).
+
+Geometry: the scene rect is always the *source* pixel size. The proxy item
+is scaled up to source dims (item scale = source/proxy) so scene coordinates
+equal source coordinates in both tiers - the picker maps clicks straight to
+source pixels and fit/centre math is tier-independent. The full-res item is
+unscaled, hence pixel-exact at 1:1.
+
+Zoom rules (plan): manual range 25%-400%, wheel x1.25 per notch at the
+cursor, ``1`` = 100%, ``0``/``F`` = fit (fit is exempt from the floor),
+double-click toggles fit/1:1, drag-pan. Smooth (bilinear) whenever scale
+!= 1, Fast (nearest) at exactly 1:1 with integer-pan snapping. Scrollbar
+values are device pixels: scene = (view + scroll) / scale.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from PySide6.QtCore import QObject, QPoint, Qt, QThreadPool, QTimer, QRunnable, Signal
+from PySide6.QtGui import QImage, QPainter, QPixmap, QTransform
+from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
+
+from .pipeline import Edits, linearise, load_jpeg, render
+
+PROXY_MAX = 2048
+ZOOM_MIN, ZOOM_MAX = 0.25, 4.0
+WHEEL_STEP = 1.25
+DEBOUNCE_MS = 250
+
+
+class _Signals(QObject):
+    loaded = Signal(int, object)  # gen, dict | None
+    full = Signal(int, int, object)  # load gen, edits gen, uint8 array | None
+
+
+class _DecodeJob(QRunnable):
+    """Decode + linearise full res, and build the proxy linear buffer."""
+
+    def __init__(self, path: Path, gen: int, signals: _Signals) -> None:
+        super().__init__()
+        self._path = path
+        self._gen = gen
+        self._signals = signals
+
+    def run(self) -> None:
+        data: dict | None = None
+        try:
+            src = load_jpeg(self._path)
+            lin = linearise(src)
+            h, w = src.shape[:2]
+            scale = min(1.0, PROXY_MAX / max(w, h))
+            if scale < 1.0:
+                small = Image.fromarray(src).resize(
+                    (max(1, round(w * scale)), max(1, round(h * scale))),
+                    Image.LANCZOS,
+                )
+                proxy = linearise(np.array(small, dtype=np.uint8))
+            else:
+                proxy = lin
+            data = {"lin": lin, "proxy": proxy, "size": (w, h)}
+        except Exception:
+            data = None
+        try:
+            self._signals.loaded.emit(self._gen, data)
+        except RuntimeError:
+            pass  # widget gone at shutdown; worker must not raise
+
+
+class _FullJob(QRunnable):
+    """Full-res render of one edits snapshot."""
+
+    def __init__(self, lin: np.ndarray, edits: Edits, gen: int, edits_gen: int,
+                 signals: _Signals) -> None:
+        super().__init__()
+        self._lin = lin
+        self._edits = edits
+        self._gen = gen
+        self._edits_gen = edits_gen
+        self._signals = signals
+
+    def run(self) -> None:
+        out: np.ndarray | None = None
+        try:
+            out = render(self._lin, self._edits)
+        except Exception:
+            out = None
+        try:
+            self._signals.full.emit(self._gen, self._edits_gen, out)
+        except RuntimeError:
+            pass  # widget gone at shutdown; worker must not raise
+
+
+class Preview(QGraphicsView):
+    zoom_changed = Signal(float)
+    load_finished = Signal(str)
+    load_failed = Signal(str)
+    picker_clicked = Signal(int, int)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        # two tiers: proxy (scaled to source dims) and full-res (unscaled)
+        self._item_proxy = QGraphicsPixmapItem()
+        self._item_full = QGraphicsPixmapItem()
+        self._item_full.setZValue(1)
+        self._scene.addItem(self._item_proxy)
+        self._scene.addItem(self._item_full)
+        self._item_proxy.hide()
+        self._item_full.hide()
+        self.setTransformationAnchor(QGraphicsView.NoAnchor)
+        self.setDragMode(QGraphicsView.NoDrag)
+        self.setMouseTracking(True)
+        self.setAlignment(Qt.AlignCenter)  # fit centres when image < viewport
+
+        self._signals = _Signals()
+        self._signals.loaded.connect(self._on_loaded)
+        self._signals.full.connect(self._on_full)
+
+        self._gen = 0
+        self._edits_gen = 0
+        self._path: str | None = None
+        self._lin_full: np.ndarray | None = None
+        self._lin_proxy: np.ndarray | None = None
+        self._full_pixmap: QPixmap | None = None
+        self._edits = Edits()
+        self._scale = 1.0
+        self._picker = False
+        self._drag_start: QPoint | None = None
+        self._drag_vals: tuple[int, int] | None = None
+        self._debounce = QTimer(self)
+        self._debounce.setSingleShot(True)
+        self._debounce.setInterval(DEBOUNCE_MS)
+        self._debounce.timeout.connect(self._request_full)
+
+    # -- loading -------------------------------------------------------------
+    def load(self, path: str | Path) -> None:
+        self._gen += 1
+        self._path = str(path)
+        self._lin_full = None
+        self._lin_proxy = None
+        self._full_pixmap = None
+        self._item_proxy.setPixmap(QPixmap())
+        self._item_full.setPixmap(QPixmap())
+        self._scene.setSceneRect(0, 0, 1, 1)
+        QThreadPool.globalInstance().start(
+            _DecodeJob(Path(self._path), self._gen, self._signals)
+        )
+
+    def _on_loaded(self, gen: int, data: object) -> None:
+        if gen != self._gen:
+            return
+        if data is None:
+            self.load_failed.emit(self._path or "")
+            return
+        assert isinstance(data, dict)
+        self._lin_full = data["lin"]
+        self._lin_proxy = data["proxy"]
+        w, h = data["size"]
+        self._scene.setSceneRect(0, 0, w, h)
+        self._render_proxy()
+        self.fit_view()
+        self._request_full()  # have full res ready for 1:1 inspection
+        self.load_finished.emit(self._path or "")
+
+    def _on_full(self, gen: int, edits_gen: int, arr: object) -> None:
+        if gen != self._gen or edits_gen != self._edits_gen or arr is None:
+            return
+        pm = _pixmap_from_uint8(arr)
+        self._full_pixmap = pm
+        self._show_full(pm)
+
+    # -- edits / rendering -----------------------------------------------------
+    def set_edits(self, edits: Edits) -> None:
+        self._edits = edits
+        self._edits_gen += 1
+        if self._lin_proxy is not None:
+            self._render_proxy()
+        self._debounce.start()
+
+    def _render_proxy(self) -> None:
+        assert self._lin_proxy is not None
+        pm = _pixmap_from_uint8(render(self._lin_proxy, self._edits))
+        ph, pw = pm.height(), pm.width()
+        rect = self._scene.sceneRect()
+        # stretch the proxy to source dims so scene coords == source coords
+        self._item_proxy.setPixmap(pm)
+        self._item_proxy.setTransform(
+            QTransform().scale(rect.width() / pw, rect.height() / ph)
+        )
+        self._show_proxy()
+
+    def _show_proxy(self) -> None:
+        if self._item_proxy.pixmap().isNull():
+            return
+        self._item_full.hide()
+        self._item_proxy.show()
+
+    def _show_full(self, pm: QPixmap) -> None:
+        # Geometry is pixmap-independent (scene rect fixed, both items
+        # stretched to it), so swapping the pixmap keeps the view centred.
+        self._item_proxy.hide()
+        self._item_full.setPixmap(pm)
+        self._item_full.setScale(1)
+        self._item_full.show()
+
+    def _request_full(self) -> None:
+        if self._lin_full is None or self._path is None:
+            return
+        QThreadPool.globalInstance().start(
+            _FullJob(
+                self._lin_full, self._edits, self._gen, self._edits_gen, self._signals
+            )
+        )
+
+    # -- zoom / pan -------------------------------------------------------------
+    def _apply_scale(self, scale: float, fixed_view: QPoint | None = None) -> None:
+        before = self.mapToScene(fixed_view) if fixed_view is not None else None
+        self._scale = scale
+        self.resetTransform()
+        self.scale(scale, scale)
+        # bilinear (smooth) whenever scale != 1:1, nearest (fast) at 1:1
+        self.setRenderHint(QPainter.SmoothPixmapTransform, abs(scale - 1.0) > 1e-9)
+        if abs(scale - 1.0) < 1e-9:  # integer-pan snapping at 1:1
+            self.horizontalScrollBar().setValue(int(round(self.horizontalScrollBar().value())))
+            self.verticalScrollBar().setValue(int(round(self.verticalScrollBar().value())))
+        if before is not None:
+            after = self.mapToScene(fixed_view)
+            delta = after - before
+            # keep the scene point under fixed_view stationary: with
+            # scene = (view + scroll) / scale, scroll2 = scroll1 - delta*scale2
+            self.horizontalScrollBar().setValue(
+                int(round(self.horizontalScrollBar().value() - delta.x() * self._scale))
+            )
+            self.verticalScrollBar().setValue(
+                int(round(self.verticalScrollBar().value() - delta.y() * self._scale))
+            )
+        self.zoom_changed.emit(scale)
+
+    def fit_view(self) -> None:
+        rect = self._scene.sceneRect()
+        if rect.width() <= 1 or rect.height() <= 1:
+            return  # nothing loaded
+        vp = self.viewport()
+        if vp.width() <= 0 or vp.height() <= 0:
+            return
+        scale = min(vp.width() / rect.width(), vp.height() / rect.height())
+        self._apply_scale(scale, vp.rect().center())  # fit exempt from the floor
+
+    def set_zoom_100(self) -> None:
+        self._apply_scale(1.0, self.viewport().rect().center())
+
+    def zoom_by(self, factor: float) -> None:
+        target = min(max(self._scale * factor, ZOOM_MIN), ZOOM_MAX)
+        self._apply_scale(target, self.viewport().rect().center())
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        steps = event.angleDelta().y() / 120.0
+        if steps == 0:
+            event.ignore()
+            return
+        self._zoom_by_at(WHEEL_STEP**steps, event.position().toPoint())
+        event.accept()
+
+    def _zoom_by_at(self, factor: float, view_point: QPoint) -> None:
+        """Zoom keeping the scene point under ``view_point`` fixed."""
+        target = min(max(self._scale * factor, ZOOM_MIN), ZOOM_MAX)
+        self._apply_scale(target, view_point)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton and self._picker:
+            pt = self.mapToScene(event.position().toPoint())  # == source coords
+            rect = self._scene.sceneRect()
+            x = min(max(int(round(pt.x())), 0), int(rect.width()) - 1)
+            y = min(max(int(round(pt.y())), 0), int(rect.height()) - 1)
+            self.picker_clicked.emit(x, y)
+            event.accept()
+            return
+        if event.button() == Qt.LeftButton:
+            self._drag_start = event.position().toPoint()
+            self._drag_vals = (
+                self.horizontalScrollBar().value(),
+                self.verticalScrollBar().value(),
+            )
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drag_start is not None and self._drag_vals is not None:
+            dx = event.position().toPoint().x() - self._drag_start.x()
+            dy = event.position().toPoint().y() - self._drag_start.y()
+            # scrollbar values are device pixels: 1:1 with the cursor delta
+            self.horizontalScrollBar().setValue(self._drag_vals[0] - dx)
+            self.verticalScrollBar().setValue(self._drag_vals[1] - dy)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._drag_start = None
+        self._drag_vals = None
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if abs(self._scale - 1.0) < 1e-9:
+            self.fit_view()
+        else:
+            self.set_zoom_100()
+        event.accept()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        key = event.key()
+        if key == Qt.Key_1:
+            self.set_zoom_100()
+            event.accept()
+            return
+        if key in (Qt.Key_0, Qt.Key_F):
+            self.fit_view()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    # -- picker ------------------------------------------------------------------
+    def set_picker(self, on: bool) -> None:
+        self._picker = on
+        self.viewport().setCursor(
+            Qt.CrossCursor if on else Qt.ArrowCursor
+        )
+
+    def picker_active(self) -> bool:
+        return self._picker
+
+    # -- accessors ----------------------------------------------------------------
+    def scale_factor(self) -> float:
+        return self._scale
+
+    def display_pixmap(self) -> QPixmap:
+        if self._item_full.isVisible():
+            return self._item_full.pixmap()
+        return self._item_proxy.pixmap()
+
+    def full_pixmap(self) -> QPixmap | None:
+        return self._full_pixmap
+
+    def linear_full(self) -> np.ndarray | None:
+        return self._lin_full
+
+
+def _pixmap_from_uint8(arr: np.ndarray) -> QPixmap:
+    arr = np.ascontiguousarray(arr, dtype=np.uint8)
+    h, w = arr.shape[:2]
+    img = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+    return QPixmap.fromImage(img)

@@ -1,0 +1,38 @@
+"""Application assembly: QApplication, settings, first directory, event loop.
+
+Entry point: ``uv run shutterbox [DIR]`` or ``python -m shutterbox [DIR]``.
+When DIR is given it is opened; otherwise the last directory remembered in
+QSettings is restored (if it still exists).
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication
+
+from .mainwindow import LAST_DIR_KEY, MainWindow
+
+APP_NAME = "Shutterbox"
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    app = QApplication.instance() or QApplication([sys.argv[0], *argv])
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName(APP_NAME)
+
+    win = MainWindow()
+    win.show()
+
+    directory = argv[0] if argv else ""
+    if not directory:
+        last = QSettings().value(LAST_DIR_KEY, "")
+        if last and Path(str(last)).is_dir():
+            directory = str(last)
+    if directory and Path(directory).is_dir():
+        win.open_directory(directory)
+
+    return app.exec()
