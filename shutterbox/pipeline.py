@@ -348,16 +348,27 @@ def render_linear(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
 def contrast_lut(strength: int) -> np.ndarray:
     """S-curve LUT: anchors (0,0), (0.5,0.5), (1,1) at every strength.
 
-    f(x) = (1-s)*x + s*smoothstep(x) with s = CONTRAST_SLOPE_MAX*strength/100
-    in [-3, 3]; positive steepens the mid-tone slope, negative flattens it,
-    0 is the identity. smoothstep keeps both endpoints exact. The blend stays
-    monotone only while |s| <= 1; above that the outer tones fold below 0 /
-    above 1 (positive) or the mid tones fold back on themselves (negative).
+    f(x) = (1-w)*x + w*smoothstep(x) applied in n passes, with
+    s = CONTRAST_SLOPE_MAX*strength/100 in [-3, 3]; positive steepens the
+    mid-tone slope, negative flattens it, 0 is the identity. A single blend
+    stays monotone only for s <= 1 (positive) / s >= -2 (negative), so
+    steeper positive strengths split into n = ceil(s) passes of matched
+    weight w = 2*((1+0.5*s)**(1/n) - 1): (1+0.5*w)**n == 1+0.5*s keeps the
+    single-blend mid-tone slope while every pass stays monotone. Flattening
+    clamps at s = -2 (mid-tone slope 0). smoothstep keeps both endpoints
+    exact.
     """
     s = CONTRAST_SLOPE_MAX * strength / 100.0
     x = np.linspace(0.0, 1.0, TONE_LUT_SIZE, dtype=np.float64)
-    smooth = x * x * (3.0 - 2.0 * x)
-    return ((1.0 - s) * x + s * smooth).astype(np.float32)
+    if s > 1.0:
+        n = math.ceil(s)
+        w = 2.0 * ((1.0 + 0.5 * s) ** (1.0 / n) - 1.0)
+    else:
+        n, w = 1, max(s, -2.0)
+    for _ in range(n):
+        smooth = x * x * (3.0 - 2.0 * x)
+        x = (1.0 - w) * x + w * smooth
+    return x.astype(np.float32)
 
 
 @functools.lru_cache(maxsize=256)

@@ -75,15 +75,15 @@ def test_oetf_fast_within_half_lsb():
     assert np.max(np.abs(fast - ref)) * 255.0 < 0.5
 
 
-def test_render_matches_reference_within_six_lsb():
+def test_render_matches_reference_within_two_lsb():
     """Gather-chain render vs the pre-Rev-6 float chain.
 
     The uint8 code space quantises twice (OETF codes, then luma from codes)
-    plus 1/4096 gain nodes. At CONTRAST_SLOPE_MAX = 3.0 the steeper S-curve
-    amplifies that double quantisation: measured max 5 LSB on random fields
-    (2 LSB at the old slope of 0.5), 5.9% of pixels above 2 LSB. Six LSB is
-    ~2.4% of a step at the darkest code and invisible next to JPEG noise;
-    chasing it would cost the render budget.
+    plus 1/4096 gain nodes: measured max 2 LSB on random fields, <=1 LSB on
+    99.97% of pixels. Two LSB is ~0.8% of a step at the darkest code and
+    invisible next to JPEG noise; chasing it would cost the render budget.
+    The monotone iterated contrast blend keeps this budget at CONTRAST_SLOPE_MAX
+    = 3.0 (the old single-blend curve at that slope measured 5 LSB).
     """
     rng = np.random.default_rng(3)
     lin = rng.random((64, 64, 3), dtype=np.float32)
@@ -104,7 +104,7 @@ def test_render_matches_reference_within_six_lsb():
         ref = np.clip(
             np.round(np.clip(x * lum[..., None], 0.0, 1.0) * 255.0), 0, 255
         ).astype(int)
-        assert np.max(np.abs(got - ref)) <= 6
+        assert np.max(np.abs(got - ref)) <= 2
 
 
 def test_full_res_triggers_past_proxy_scale(qapp, tmp_path):

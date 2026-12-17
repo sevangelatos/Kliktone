@@ -193,6 +193,25 @@ def test_contrast_lut_endpoints_and_mid(strength):
     assert abs(CONTRAST_SLOPE_MAX) == 3.0  # constant pinned by the plan
 
 
+def test_contrast_lut_monotone_at_every_strength():
+    # regression: the single-blend curve folded (order-reversing) once
+    # |s| > 1; the iterated matched blend must stay monotone everywhere
+    for strength in range(-100, 101, 5):
+        lut = contrast_lut(strength)
+        assert lut[0] == pytest.approx(0.0, abs=1e-6)
+        assert lut[-1] == pytest.approx(1.0, abs=1e-6)
+        assert (np.diff(lut) >= -1e-7).all(), f"fold at strength {strength}"
+    # the matched iterated blend keeps the single-blend mid-tone slope
+    lut = contrast_lut(100)
+    mid = lut[TONE_LUT_SIZE // 2 + 1] - lut[TONE_LUT_SIZE // 2]
+    assert mid == pytest.approx(
+        (1.0 + 0.5 * CONTRAST_SLOPE_MAX) / (TONE_LUT_SIZE - 1), rel=0.02
+    )
+    # flattening clamps at s = -2: mid-tone slope 0, still monotone
+    lut = contrast_lut(-100)
+    assert abs(lut[TONE_LUT_SIZE // 2 + 1] - lut[TONE_LUT_SIZE // 2]) < 1e-6
+
+
 def test_pure_black_and_white_survive_every_contrast_strength():
     for strength in range(-100, 101, 25):
         lin = linearise(
