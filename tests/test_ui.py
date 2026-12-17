@@ -907,12 +907,13 @@ def test_stale_thumb_decode_is_dropped(qapp, tmp_path):
     stale.fill(QColor(255, 0, 0))
     win._list.invalidate_thumb(str(p))  # file rotates under the in-flight job
     win._list._on_thumb(str(p), stale, ep)  # its emit arrives after the bump
-    QApplication.processEvents()
+    # Assert without pumping events: pool completions are queued signals and
+    # can only land during a pump, so synchronous asserts are race-free while
+    # a pump here would let a background refill overwrite the cache.
     assert str(p) not in win._list._cache, "stale decode re-cached old bytes"
     fresh = QImage(100, 200, QImage.Format_RGB888)
     fresh.fill(QColor(0, 255, 0))
     win._list._on_thumb(str(p), fresh, ep + 1)
-    QApplication.processEvents()
     thumb = win._list._cache.get(str(p))
     assert thumb is not None and thumb.height() > thumb.width()
     win.close()
