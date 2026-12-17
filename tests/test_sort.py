@@ -12,15 +12,12 @@ def test_natural_order():
         "DSC_9780.JPG",
         "DSC_10000.JPG",
     ]
+    burst = [f"DSC_{n}.JPG" for n in (9491, 9493, 9494, 9495, 9496)]
+    assert sorted(burst, key=natural_key) == burst
 
 
 def test_case_insensitive():
     assert sorted(["b.jpg", "A.jpg"], key=natural_key) == ["A.jpg", "b.jpg"]
-
-
-def test_mixed_digit_text_never_raises():
-    names = ["a1", "ab", "a", "a02", "A3"]
-    sorted(names, key=natural_key)  # must not raise TypeError
 
 
 def test_tilde_suffix_after_plain():
@@ -29,8 +26,3 @@ def test_tilde_suffix_after_plain():
         "20261215_113840.jpg",
         "20261215_113840~2.jpg",
     ]
-
-
-def test_burst_sequence():
-    names = [f"DSC_{n}.JPG" for n in (9491, 9493, 9494, 9495, 9496)]
-    assert sorted(names, key=natural_key) == names

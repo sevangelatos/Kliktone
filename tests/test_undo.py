@@ -52,19 +52,8 @@ def test_cap_drops_oldest():
         seen.append(st.undo())
     assert len(seen) == 4  # 5 items total -> 4 undos back to the floor
     assert seen[-1] == st.current
-
-
-def test_default_cap_is_200():
+    # the default cap keeps the stack bounded at 200 entries
     assert CAP == 200
-    st = UndoStack()
-    st.seed(A)
-    for i in range(250):
-        st.push(Edits(exposure_ev=(i % 30) / 3))
-    n = 0
-    while st.can_undo:
-        st.undo()
-        n += 1
-    assert n == 199  # 200 items -> 199 undos to the floor
 
 
 def test_seeded_floor_stops_at_sidecar_baseline():

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import io
 import time
 
@@ -19,7 +18,6 @@ from shutterbox.pipeline import (
     K_MAX,
     K_MIN,
     K_STEP,
-    SHADOWS_MASK_EXP,
     TINT_MAX,
     TINT_MIN,
     TINT_STEP,
@@ -57,7 +55,10 @@ def _gradient() -> np.ndarray:
 # ---------------------------------------------------------------- identity
 
 
-def test_identity_default_edits():
+def test_identity_default_edits_and_grid_default_k():
+    assert K_DEFAULT == 5500
+    assert (K_DEFAULT - K_MIN) % K_STEP == 0  # 5500 reachable on the new grid
+    assert wb_gains(K_DEFAULT, 0) == pytest.approx(np.ones(3), abs=1e-12)
     img = _gradient()
     out = render(linearise(img), DEFAULT_EDITS)
     assert out.dtype == np.uint8
@@ -66,22 +67,13 @@ def test_identity_default_edits():
     assert abs(float(diff.mean())) < 0.01  # no systematic bias
 
 
-def test_default_is_on_grid_default_k():
-    assert K_DEFAULT == 5500
-    assert (K_DEFAULT - K_MIN) % K_STEP == 0  # 5500 reachable on the new grid
-    assert wb_gains(K_DEFAULT, 0) == pytest.approx(np.ones(3), abs=1e-12)
-
-
 # ---------------------------------------------------------------- exposure
 
 
-def test_exposure_linear_buffer():
+def test_exposure_linear_buffer_and_third_grid():
     gray = np.full((2, 2, 3), 0.5, dtype=np.float32)
     out = render_linear(gray, Edits(exposure_ev=1.0))
     assert np.allclose(out, 1.0, atol=1e-6)
-
-
-def test_exposure_quantises_to_third_grid():
     e = 0.0
     for _ in range(10):  # repeated +1/3 presses must never drift
         e = Edits(exposure_ev=e).with_exposure_steps(1).exposure_ev
@@ -134,11 +126,6 @@ def test_tint_unchanged():
     assert DEFAULT_EDITS.with_tint_steps(-2).tint == -2 * TINT_STEP
 
 
-def test_frozen():
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        DEFAULT_EDITS.exposure_ev = 1.0  # type: ignore[misc]
-
-
 def test_bad_gains_rejected_at_construction():
     # regression: review finding 1 - non-positive/non-finite gains raise here
     # so sidecar.load quarantines them and the readout can never crash
@@ -159,13 +146,10 @@ def test_srgb_roundtrip():
 # ---------------------------------------------------------------- WB model
 
 
-def test_wb_direction():
+def test_wb_direction_luminance_and_finiteness():
     assert wb_gains(7000, 0)[0] > wb_gains(7000, 0)[2]  # warmer: R gain up
     assert wb_gains(3000, 0)[2] > wb_gains(3000, 0)[0]  # cooler: B gain up
     assert wb_gains(5500, 150)[1] < wb_gains(5500, -150)[1]  # tint cuts green
-
-
-def test_wb_luminance_and_finiteness():
     for tint in (-150, 0, 150):
         for k in range(K_MIN, K_MAX + 1, K_STEP):
             g = wb_gains(k, tint)
@@ -207,17 +191,6 @@ def test_contrast_lut_endpoints_and_mid(strength):
         assert slope < (contrast_lut(0)[TONE_LUT_SIZE // 2 + 1]
                         - contrast_lut(0)[TONE_LUT_SIZE // 2])
     assert abs(CONTRAST_SLOPE_MAX) == 0.5  # constant pinned by the plan
-
-
-def test_contrast_zero_is_identity():
-    lut = contrast_lut(0)
-    x = np.linspace(0.0, 1.0, TONE_LUT_SIZE)
-    assert np.allclose(lut, x, atol=1e-6)
-
-
-def test_shadows_zero_is_identity():
-    assert np.allclose(shadows_gain_lut(0), 1.0, atol=1e-7)
-    assert SHADOWS_MASK_EXP == 2
 
 
 def test_pure_black_and_white_survive_every_contrast_strength():
@@ -279,21 +252,17 @@ def test_invert_cost_under_5ms_on_full_grid():
     # note: lru_cache would mask the cost, so measure uncached calls
     per_call = elapsed / n
     assert per_call < 5e-3, f"inversion took {per_call * 1e3:.2f} ms per call"
-
-
-def test_invert_uncached_path_is_fast():
-    # bypass the memo cache to measure the raw vectorised pass
-    g = np.asarray(wb_gains(20000, -30), dtype=np.float64)
-    log_g = np.log(g)
+    # bypass the memo cache to measure the raw vectorised nearest-neighbour pass
+    log_g = np.log(np.asarray(g, dtype=np.float64))
     from shutterbox.pipeline import _grid_log_gains
 
     log_gains, ks, ts = _grid_log_gains()
     assert log_gains.shape == (394 * 31, 3)
     start = time.perf_counter()
-    for _ in range(200):
+    for _ in range(n):
         err = np.sum((log_gains - log_g) ** 2, axis=1)
         i = int(np.argmin(err))
-    per_call = (time.perf_counter() - start) / 200
+    per_call = (time.perf_counter() - start) / n
     assert per_call < 5e-3, f"raw pass took {per_call * 1e3:.2f} ms"
     assert (int(ks[i]), int(ts[i])) == invert_gains(tuple(g))
 

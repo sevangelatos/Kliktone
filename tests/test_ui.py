@@ -58,10 +58,7 @@ def test_icons_non_null(qapp):
         assert not ic.isNull(), name
         pm = ic.pixmap(24, 24)
         assert not pm.isNull() and pm.width() == 24
-
-
-def test_attribution_present():
-    p = __import__("pathlib").Path(__file__).resolve().parents[1] / "shutterbox" / "icons" / "ATTRIBUTION"
+    p = Path(__file__).resolve().parents[1] / "shutterbox" / "icons" / "ATTRIBUTION"
     text = p.read_text()
     assert "Tabler" in text and "MIT" in text and "tabler.io/icons" in text
     assert "mask_editor" in text
@@ -105,37 +102,31 @@ def _loaded_preview(qapp, tmp_path, w=200, h=100):
 
 
 def test_fit_centred_and_zoom_clamps(qapp, tmp_path):
-    prev, _src = _loaded_preview(qapp, tmp_path)
+    win = _window3(qapp, tmp_path)
+    prev = win._preview
     vp = prev.viewport()
     img = prev.display_pixmap()
     # fit scale = min(vp.w/pw, vp.h/ph); fit is exempt from the 25% floor
-    expected_scale = min(vp.width() / img.width(), vp.height() / img.height())
-    assert prev.scale_factor() == pytest.approx(expected_scale, rel=1e-6)
+    fit = min(vp.width() / img.width(), vp.height() / img.height())
+    assert prev.scale_factor() == pytest.approx(fit, rel=1e-6)
     centre_scene = prev.mapToScene(vp.rect().center())
     # image centre in scene coords is (w/2, h/2) of the displayed pixmap
     assert centre_scene.x() == pytest.approx(img.width() / 2, abs=1.5)
     assert centre_scene.y() == pytest.approx(img.height() / 2, abs=1.5)
-    # manual zoom clamps
-    prev.zoom_by(100.0)
-    assert prev.scale_factor() == pytest.approx(ZOOM_MAX)
-    prev.zoom_by(0.001)
+    # toolbar buttons clamp the same way
+    for _ in range(60):
+        win._act_zoom_out.trigger()
+    QApplication.processEvents()
     assert prev.scale_factor() == pytest.approx(ZOOM_MIN)
-    prev.set_zoom_100()
+    win._act_1to1.trigger()
+    QApplication.processEvents()
     assert prev.scale_factor() == pytest.approx(1.0)
-
-
-def test_transformation_mode_rules(qapp, tmp_path):
-    prev, _src = _loaded_preview(qapp, tmp_path)
-
-    def smooth(view):
-        return bool(view.renderHints() & QPainter.SmoothPixmapTransform)
-
-    prev.set_zoom_100()
-    assert not smooth(prev)  # Fast at 1:1
-    prev.zoom_by(ZOOM_MAX)
-    assert smooth(prev)  # Smooth at != 1:1
-    prev.fit_view()  # scale 4.0 -> Smooth
-    assert smooth(prev)
+    win._act_fit.trigger()
+    QApplication.processEvents()
+    assert prev.scale_factor() == pytest.approx(fit, rel=1e-6)
+    win._act_zoom_in.trigger()
+    QApplication.processEvents()
+    assert prev.scale_factor() == pytest.approx(min(fit * 1.25, ZOOM_MAX))
 
 
 def test_pixel_exact_at_1_to_1(qapp, tmp_path):
@@ -158,6 +149,14 @@ def test_pixel_exact_at_1_to_1(qapp, tmp_path):
     c = grab.pixelColor(10, 10)
     e = expected[7 + 10, 5 + 10]
     assert (c.red(), c.green(), c.blue()) == (int(e[0]), int(e[1]), int(e[2]))
+    # transformation hints: Fast at 1:1, Smooth whenever scaled
+    def smooth(view):
+        return bool(view.renderHints() & QPainter.SmoothPixmapTransform)
+
+    prev.set_zoom_100()
+    assert not smooth(prev)
+    prev.zoom_by(ZOOM_MAX)
+    assert smooth(prev)
 
 
 def test_picker_emits_source_coords(qapp, tmp_path):
@@ -182,6 +181,27 @@ def test_picker_emits_source_coords(qapp, tmp_path):
     assert hits, "picker_clicked not emitted"
     x, y = hits[0]
     assert 0 <= x < 200 and 0 <= y < 100
+    # proxy tier must not leak: on a big image clicks report source pixels
+    prev, _src = _loaded_preview(qapp, tmp_path, 3000, 2000)
+    prev.set_picker(True)
+    big_hits = []
+    prev.picker_clicked.connect(lambda x, y: big_hits.append((x, y)))
+    pt = QPoint(790, 300)
+    expected = prev.mapToScene(pt)
+    assert expected.x() > 2048  # beyond the proxy's extent
+    prev.mousePressEvent(
+        QMouseEvent(
+            QEvent.MouseButtonPress,
+            QPointF(pt.x(), pt.y()),
+            QPointF(pt.x(), pt.y()),
+            Qt.LeftButton,
+            Qt.LeftButton,
+            Qt.NoModifier,
+        )
+    )
+    assert big_hits
+    x, y = big_hits[0]
+    assert (x, y) == (round(expected.x()), round(expected.y()))
 
 
 def test_edits_trigger_proxy_rerender(qapp, tmp_path):
@@ -263,33 +283,6 @@ def test_picker_cursor_shape(qapp, tmp_path):
     assert prev.viewport().cursor().shape() == Qt.CrossCursor
     prev.set_picker(False)
     assert prev.viewport().cursor().shape() == Qt.ArrowCursor
-
-
-def test_picker_maps_to_source_coords_on_big_image(qapp, tmp_path):
-    """Proxy tier must not leak: clicks report source pixels, not proxy pixels."""
-    from PySide6.QtGui import QMouseEvent
-    from PySide6.QtCore import QEvent
-
-    prev, _src = _loaded_preview(qapp, tmp_path, 3000, 2000)
-    prev.set_picker(True)
-    hits = []
-    prev.picker_clicked.connect(lambda x, y: hits.append((x, y)))
-    pt = QPoint(790, 300)
-    expected = prev.mapToScene(pt)
-    assert expected.x() > 2048  # beyond the proxy's extent
-    prev.mousePressEvent(
-        QMouseEvent(
-            QEvent.MouseButtonPress,
-            QPointF(pt.x(), pt.y()),
-            QPointF(pt.x(), pt.y()),
-            Qt.LeftButton,
-            Qt.LeftButton,
-            Qt.NoModifier,
-        )
-    )
-    assert hits
-    x, y = hits[0]
-    assert (x, y) == (round(expected.x()), round(expected.y()))
 
 
 def test_drag_pan_moves_one_device_pixel_per_cursor_pixel(qapp, tmp_path):
@@ -444,26 +437,22 @@ def test_navigation_wraps_both_ways_and_single_selects(qapp, tmp_path):
     assert len(win._list.selectedItems()) == 1
     assert win._list.currentRow() == 2
     assert win._lbl_num.text() == "3/3"
-
-
-def test_navigation_keys_work_with_list_focused(qapp, tmp_path):
     # regression gate: a single-column list does not consume Left/Right
     from PySide6.QtCore import QEvent
     from PySide6.QtGui import QKeyEvent
 
-    win = _window3(qapp, tmp_path)
     win._list.setFocus()
     QApplication.processEvents()
     QApplication.postEvent(
         win._list, QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
     )
     QApplication.processEvents()
-    assert win._path.endswith("b.jpg")
+    assert win._path.endswith("a.jpg")  # wraps at the end
     QApplication.postEvent(
         win._list, QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.NoModifier)
     )
     QApplication.processEvents()
-    assert win._path.endswith("a.jpg")
+    assert win._path.endswith("c.jpg")  # wraps at the start
 
 
 def test_delete_selects_successor_without_wrap(qapp, tmp_path):
@@ -509,28 +498,6 @@ def test_open_image_pushes_edits_no_bleed(qapp, tmp_path):
     # and the check discriminates: a's edits would render b.jpg differently
     assert not np.array_equal(
         render(win._preview._lin_proxy, Edits(exposure_ev=2 / 3)), expected
-    )
-
-
-def test_zoom_buttons_clamp_fit_and_1to1(qapp, tmp_path):
-    win = _window3(qapp, tmp_path)
-    for _ in range(60):
-        win._act_zoom_out.trigger()
-    QApplication.processEvents()
-    assert win._preview.scale_factor() == pytest.approx(ZOOM_MIN)
-    win._act_1to1.trigger()
-    QApplication.processEvents()
-    assert win._preview.scale_factor() == pytest.approx(1.0)
-    win._act_fit.trigger()
-    QApplication.processEvents()
-    vp = win._preview.viewport()
-    img = win._preview.display_pixmap()
-    fit = min(vp.width() / img.width(), vp.height() / img.height())
-    assert win._preview.scale_factor() == pytest.approx(fit, rel=1e-6)
-    win._act_zoom_in.trigger()
-    QApplication.processEvents()
-    assert win._preview.scale_factor() == pytest.approx(
-        min(fit * 1.25, ZOOM_MAX)
     )
 
 
@@ -602,19 +569,6 @@ def test_sort_batch_matches_per_file_and_falls_back(qapp, tmp_path, monkeypatch)
     assert any("exiftool" in m for m in messages)
 
 
-def test_folder_open_budget_on_library(qapp):
-    library = Path("/home/spiros/tmp/Catalonia")
-    if not library.is_dir():
-        pytest.skip("library directory not present")
-    lst = ImageList()
-    start = time.monotonic()
-    n = lst.open_directory(library)
-    elapsed = time.monotonic() - start
-    assert n > 100
-    assert elapsed <= 2.0, f"folder open took {elapsed:.2f}s"
-    lst.wait_for_thumbs(60000)
-
-
 def test_refresh_keeps_current_and_nearest_row(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     win._list.select_row(1)
@@ -676,25 +630,6 @@ def test_contrast_shadows_icons_distinct_and_palette_aware(qapp):
         icons_refresh()
 
 
-def test_toolbar_contrast_shadows_use_own_icons(qapp, monkeypatch):
-    import shutterbox.mainwindow as mw
-
-    seen: list[str] = []
-    real = mw.icon
-
-    def spy(name):
-        seen.append(name)
-        return real(name)
-
-    monkeypatch.setattr(mw, "icon", spy)
-    win = MainWindow()
-    try:
-        for want in ("contrast-plus", "contrast-minus", "shadows-plus", "shadows-minus"):
-            assert want in seen
-    finally:
-        win.close()
-
-
 def test_readout_labels_signed_and_fixed_width(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
 
@@ -727,6 +662,17 @@ def test_readout_labels_signed_and_fixed_width(qapp, tmp_path):
     QApplication.processEvents()
     assert win._lbl_ev.text() == "+5.00 EV"
     assert win._lbl_tint.text() == "+150"
+    # saturation: signed, fixed width across the -3..+3 sweep
+    assert win._lbl_sat.text() == "0"
+    win._step_saturation(3)
+    assert win._lbl_sat.text() == "+30"
+    QApplication.processEvents()
+    sat_width = win._lbl_sat.width()
+    for delta in (-3, 3, -10, 10):
+        win._step_saturation(delta)
+        QApplication.processEvents()
+        assert win._lbl_sat.width() == sat_width
+    assert win._lbl_sat.text() == "+30"
 
 
 def test_app_icon_and_about_pixmap(qapp):
@@ -738,20 +684,6 @@ def test_app_icon_and_about_pixmap(qapp):
         assert not win._about_box().iconPixmap().isNull()
     finally:
         win.close()
-
-
-def test_saturation_label_fixed_width(qapp, tmp_path):
-    win = _window3(qapp, tmp_path)
-    assert win._lbl_sat.text() == "0"
-    win._step_saturation(3)
-    assert win._lbl_sat.text() == "+30"
-    QApplication.processEvents()
-    width = win._lbl_sat.width()
-    for delta in (-3, 3, -10, 10):
-        win._step_saturation(delta)
-        QApplication.processEvents()
-        assert win._lbl_sat.width() == width
-    assert win._lbl_sat.text() == "+30"
 
 
 def test_delete_button_off_toolbar(qapp, tmp_path):

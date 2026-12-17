@@ -36,8 +36,9 @@ def _which(names):
 # -- command resolution -------------------------------------------------------------
 
 
-def test_select_flag_managers_get_the_flag():
+def test_command_for_per_manager_flag_styles():
     p = "/lib/img.jpg"
+    # select-flag managers
     assert filemgr.command_for(p, desktop="GNOME", which=_which({"nautilus"})) == [
         "nautilus",
         "--select",
@@ -53,10 +54,7 @@ def test_select_flag_managers_get_the_flag():
         "--select",
         p,
     ]
-
-
-def test_bare_select_managers_take_the_path():
-    p = "/lib/img.jpg"
+    # bare-select managers take the path
     assert filemgr.command_for(p, desktop="Cinnamon", which=_which({"nemo"})) == [
         "nemo",
         p,
@@ -64,10 +62,7 @@ def test_bare_select_managers_take_the_path():
     assert filemgr.command_for(
         p, desktop="Elementary", which=_which({"io.elementary.files"})
     ) == ["io.elementary.files", p]
-
-
-def test_folder_only_managers_get_the_parent():
-    p = "/lib/img.jpg"
+    # folder-only managers get the parent
     assert filemgr.command_for(p, desktop="XFCE", which=_which({"thunar"})) == [
         "thunar",
         "/lib",
@@ -78,8 +73,8 @@ def test_folder_only_managers_get_the_parent():
     ]
 
 
-def test_desktop_preference_beats_fallback_order():
-    # GNOME session with both nautilus and dolphin installed: nautilus wins
+def test_command_resolution_order():
+    # desktop preference beats the fallback order
     got = filemgr.command_for("/lib/i.jpg", desktop="ubuntu:GNOME", which=_which(ALL))
     assert got == ["nautilus", "--select", "/lib/i.jpg"]
     # Cinnamon reports itself as X-Cinnamon; the x- prefix must not hide it
@@ -88,24 +83,18 @@ def test_desktop_preference_beats_fallback_order():
         "/lib/i.jpg", desktop="X-Cinnamon", which=_which({"nautilus", "nemo"})
     )
     assert got == ["nemo", "/lib/i.jpg"]
-
-
-def test_fallback_order_when_desktop_unknown():
+    # unknown desktop: fallback order, skipping missing managers
     got = filemgr.command_for("/lib/i.jpg", desktop="WeirdDE", which=_which(ALL))
     assert got == ["nautilus", "--select", "/lib/i.jpg"]
-    # first missing manager is skipped, next installed one is used
     got = filemgr.command_for(
         "/lib/i.jpg", desktop="", which=_which(ALL - {"nautilus"})
     )
     assert got == ["dolphin", "--select", "/lib/i.jpg"]
-
-
-def test_xdg_open_fallback_opens_the_folder():
-    got = filemgr.command_for("/lib/img.jpg", desktop="", which=_which({"xdg-open"}))
-    assert got == ["xdg-open", "/lib"]
-
-
-def test_nothing_installed_returns_none():
+    # last resort and absence
+    assert filemgr.command_for("/lib/img.jpg", desktop="", which=_which({"xdg-open"})) == [
+        "xdg-open",
+        "/lib",
+    ]
     assert filemgr.command_for("/lib/img.jpg", desktop="", which=_which(set())) is None
 
 

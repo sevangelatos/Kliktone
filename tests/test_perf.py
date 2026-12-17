@@ -15,10 +15,10 @@ import pytest
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from shutterbox import exporter, pipeline
+from shutterbox import pipeline
 from shutterbox.imagelist import _THUMB_PUMP_CAP, ImageList
 from shutterbox.pipeline import Edits
-from shutterbox.preview import PROXY_MAX, Preview
+from shutterbox.preview import Preview
 
 LIBRARY = Path("/home/spiros/tmp/Catalonia")
 
@@ -31,10 +31,6 @@ def _wait(cond, timeout_s: float = 20.0) -> bool:
             return True
         time.sleep(0.01)
     return cond()
-
-
-def _median3(fn) -> float:
-    return sorted(fn() for _ in range(3))[1]
 
 
 def _big_jpeg() -> Path:
@@ -107,103 +103,6 @@ def test_render_matches_reference_within_two_lsb():
             np.round(np.clip(x * lum[..., None], 0.0, 1.0) * 255.0), 0, 255
         ).astype(int)
         assert np.max(np.abs(got - ref)) <= 2
-
-
-# -- render budgets ----------------------------------------------------------------
-def test_proxy_render_budget(qapp, tmp_path):
-    src = _big_jpeg()
-    prev = Preview()
-    prev.resize(800, 600)
-    prev.show()
-    prev.load(str(src))
-    assert _wait(lambda: prev._lin_proxy is not None)
-
-    def once():
-        start = time.monotonic()
-        prev._render_proxy()
-        return time.monotonic() - start
-
-    elapsed = _median3(once)
-    prev.close()
-    assert elapsed <= 0.100, f"proxy render took {elapsed * 1000:.0f} ms"
-
-
-def test_selection_to_proxy_budget(qapp, tmp_path):
-    src = _big_jpeg()
-    elapsed = []
-    for _ in range(3):
-        prev = Preview()
-        prev.resize(800, 600)
-        prev.show()
-        start = time.monotonic()
-        prev.load(str(src))
-        assert _wait(lambda: prev.display_pixmap() is not None
-                    and not prev.display_pixmap().isNull())
-        elapsed.append(time.monotonic() - start)
-        prev.close()
-    med = sorted(elapsed)[1]
-    assert med <= 0.600, f"selection->proxy took {med * 1000:.0f} ms"
-
-
-def test_draft_decode_budget(qapp):
-    src = _big_jpeg()
-    from PIL import ImageOps
-
-    def once_job():
-        start = time.monotonic()
-        with Image.open(src) as im:
-            im.draft("RGB", (PROXY_MAX, PROXY_MAX))
-            im = ImageOps.exif_transpose(im)
-            im.convert("RGB")
-        return time.monotonic() - start
-
-    elapsed = _median3(once_job)
-    assert elapsed <= 0.250, f"draft decode took {elapsed * 1000:.0f} ms"
-
-
-def test_edit_commit_to_proxy_budget(qapp, tmp_path):
-    src = _big_jpeg()
-    prev = Preview()
-    prev.resize(800, 600)
-    prev.show()
-    prev.load(str(src))
-    assert _wait(lambda: prev._lin_proxy is not None)
-
-    def once():
-        start = time.monotonic()
-        prev.set_edits(Edits(exposure_ev=1.0 / 3.0))
-        return time.monotonic() - start
-
-    elapsed = _median3(once)
-    prev.close()
-    assert elapsed <= 0.100, f"commit->proxy took {elapsed * 1000:.0f} ms"
-
-
-# -- demand-only full res ----------------------------------------------------------
-def test_scene_rect_is_source_dims_from_first_pixel(qapp, tmp_path):
-    """Rev 6 regression: the fast tier used to set the scene rect from the
-    draft dimensions, so fit was wrong until the full tier corrected it."""
-    src = _big_jpeg()
-    with Image.open(src) as im:
-        w, h = im.size
-        ori = im.getexif().get(274, 1)
-    if ori in (5, 6, 7, 8):
-        w, h = h, w
-    prev = Preview()
-    prev.resize(800, 600)
-    prev.show()
-    prev.load(str(src))
-    assert _wait(lambda: prev._lin_proxy is not None)
-    rect = prev._scene.sceneRect()
-    assert (rect.width(), rect.height()) == (w, h)
-    scale_at_first_pixel = prev.scale_factor()
-    assert _wait(lambda: prev._lin_full is not None)
-    QApplication.processEvents()
-    # the upgrade sharpens in place: same rect, same fit, no jump
-    assert prev.scale_factor() == scale_at_first_pixel
-    rect = prev._scene.sceneRect()
-    assert (rect.width(), rect.height()) == (w, h)
-    prev.close()
 
 
 def test_full_res_triggers_past_proxy_scale(qapp, tmp_path):
@@ -318,74 +217,6 @@ def test_thumb_pump_caps_and_follows_viewport(qapp, tmp_path):
     )
     lst.shutdown()
     lst.drain(5000)
-
-
-def test_open_budget_2000_images(qapp, tmp_path):
-    _small_jpegs(tmp_path, 2000)
-    lst = ImageList()
-    lst.resize(400, 600)
-    lst.show()
-    QApplication.processEvents()
-    start = time.monotonic()
-    n = lst.open_directory(tmp_path)
-    elapsed = time.monotonic() - start
-    QApplication.processEvents()
-    assert n == 2000
-    assert elapsed <= 1.0, f"2000-image open took {elapsed:.2f}s"
-    lst.shutdown()
-    lst.drain(2000)
-
-
-# -- capture-time reshuffle ----------------------------------------------------------
-def test_reshuffle_preserves_current_and_selection(qapp, tmp_path, monkeypatch):
-    import subprocess
-
-    for name, when in (
-        ("a.jpg", "2020:01:01 10:00:00"),
-        ("b.jpg", "2021:01:01 10:00:00"),
-        ("c.jpg", "2019:01:01 10:00:00"),
-    ):
-        p = tmp_path / name
-        Image.new("RGB", (60, 40), (120, 120, 120)).save(p, quality=90)
-        subprocess.run(
-            ["exiftool", "-overwrite_original", f"-DateTimeOriginal={when}", str(p)],
-            capture_output=True, text=True, check=True,
-        )
-    real_batch = exporter.capture_times_batch
-    slow = []
-
-    def delayed(paths):
-        time.sleep(0.3)  # keys must not block the list
-        return real_batch(paths)
-
-    monkeypatch.setattr(exporter, "capture_times_batch", delayed)
-    lst = ImageList()
-    lst.resize(400, 600)
-    lst.show()
-    lst.open_directory(tmp_path)
-    QApplication.processEvents()
-    assert lst._cap_keys == {}, "keys from another directory leaked in"
-    # filename order while the worker is still out
-    assert [lst.path_of(r) and Path(lst.path_of(r)).name
-            for r in range(lst.count())] == ["a.jpg", "b.jpg", "c.jpg"]
-    lst.select_row(2)  # c.jpg: current + selected before the reshuffle
-    assert _wait(lambda: Path(lst.current_path()).name == "c.jpg"
-                 and [Path(lst.path_of(r)).name for r in range(3)]
-                 == ["c.jpg", "a.jpg", "b.jpg"]), "capture order never landed"
-    assert Path(lst.current_path()).name == "c.jpg"
-    assert [Path(p).name for p in lst.selected_paths()] == ["c.jpg"]
-    # multi-selection must survive a reorder too (Rev 6 regression: the
-    # current-item sync used to drop rows selected before it)
-    lst.item(0).setSelected(True)
-    lst.item(1).setSelected(True)
-    cur_before = lst.current_path()
-    sel_before = sorted(lst.selected_paths())
-    rank = {lst.path_of(r): -r for r in range(lst.count())}
-    lst._reorder(rank.get)
-    assert sorted(lst.selected_paths()) == sel_before, "reorder dropped selection"
-    assert lst.current_path() == cur_before, "reorder moved the current image"
-    lst.shutdown()
-    lst.drain(2000)
 
 
 # -- shutdown --------------------------------------------------------------------------

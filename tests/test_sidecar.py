@@ -111,28 +111,18 @@ def test_unknown_edits_keys_ignored(tmp_path):
 
 
 def test_garbage_wb_gain_quarantined(tmp_path):
-    jpeg = tmp_path / "photo.jpg"
-    jpeg.write_bytes(b"x")
-    (tmp_path / "photo.json").write_text(
-        json.dumps({"version": 2, "wb_gain": [1.0, "abc", 1.0]})
-    )
-    edits, warn = load(jpeg)
-    assert edits == Edits()
-    assert warn is not None
-    assert (tmp_path / "photo.json.corrupt").exists()
-
-
-def test_negative_or_nan_gain_quarantined(tmp_path):
     # regression: review finding 1 - garbage gains must not reach the UI
-    jpeg = tmp_path / "photo.jpg"
-    jpeg.write_bytes(b"x")
-    (tmp_path / "photo.json").write_text(
-        json.dumps({"version": 2, "wb_gain": [1.0, -1.0, 1.0]})
-    )
-    edits, warn = load(jpeg)
-    assert edits == Edits()
-    assert warn is not None
-    assert (tmp_path / "photo.json.corrupt").exists()
+    for bad in ([1.0, "abc", 1.0], [1.0, -1.0, 1.0]):
+        jpeg = tmp_path / "photo.jpg"
+        jpeg.write_bytes(b"x")
+        (tmp_path / "photo.json.corrupt").unlink(missing_ok=True)
+        (tmp_path / "photo.json").write_text(
+            json.dumps({"version": 2, "wb_gain": bad})
+        )
+        edits, warn = load(jpeg)
+        assert edits == Edits()
+        assert warn is not None
+        assert (tmp_path / "photo.json.corrupt").exists()
 
 def test_saturation_roundtrip_and_legacy_default(tmp_path):
     jpeg = tmp_path / "photo.jpg"

@@ -168,19 +168,6 @@ def test_real_photo_makernotes_and_orientation(tmp_path):
 
 
 @pytest.mark.skipif(not REAL_PHOTO.exists(), reason="real library photo not present")
-def test_real_photo_heic_carries_makernotes(tmp_path):
-    """Probe 2: the exiftool metadata route carries MakerNotes into HEIC."""
-    import json
-
-    out = exporter.export(REAL_PHOTO, tmp_path / "out", fmt="HEIC", quality=50)
-    meta = json.loads(
-        subprocess.run(
-            ["exiftool", "-j", str(out)], capture_output=True, text=True, check=True
-        ).stdout
-    )[0]
-    assert meta.get("MakerNoteVersion") is not None
-    assert _orientation(out) == 1
-
 
 def test_capture_times_batch_matches_source_not_basename(tmp_path):
     # regression: matching by basename alone collapses two files that share

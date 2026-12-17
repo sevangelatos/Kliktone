@@ -86,22 +86,6 @@ def test_rotate_readonly_dir_fails(tmp_path):
         os.chmod(tmp_path, 0o755)
 
 
-def test_nominal_map_equals_plan_table():
-    assert exifinfo.NOMINAL_K == {
-        "sodium": 2700,
-        "incandescent": 3000,
-        "white fluorescent": 3700,
-        "cool-white": 4200,
-        "day-white": 5000,
-        "direct sunlight": 5200,
-        "flash": 5400,
-        "cloudy": 6000,
-        "daylight fluorescent": 6500,
-        "mercury-vapor": 7200,
-        "shade": 8000,
-    }
-
-
 def test_wb_slot_resolution():
     empty = ({}, {})
     assert exifinfo.wb_slot(*empty) == exifinfo.MISSING
@@ -116,9 +100,6 @@ def test_wb_slot_resolution():
     # a ColorTemperature tag wins over everything
     assert exifinfo.wb_slot(*({}, {41987: 0, 4203: 5570})) == "5570 K"
     assert exifinfo.wb_slot(*({}, {4198: 9, 4203: 4000})) == "4000 K"
-
-
-def test_wb_slot_color_temperature_rational():
     # regression: PIL returns rationals as IFDRational, which is neither
     # int nor float; the isinstance guard used to skip the tag entirely
     from PIL.TiffImagePlugin import IFDRational

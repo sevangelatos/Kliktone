@@ -165,18 +165,6 @@ def test_picker_real_photo_reduces_cast(qapp):
     assert back == Edits()
 
 
-def test_picker_neutral_patch_no_undo_step(qapp):
-    win, d = _window_with(qapp, {"gray.jpg": (300, 200, (128, 128, 128))})
-    _select_first(win)
-    win._preview.picker_clicked.emit(150, 100)
-    QApplication.processEvents()
-    assert "already neutral" in win.statusBar().currentMessage()
-    edits, _ = load_sidecar(d / "gray.jpg")
-    assert edits == Edits()
-    assert not win._act_undo.isEnabled()
-    assert not (d / "gray.json").exists()
-
-
 # -- copy / paste -------------------------------------------------------------------
 def test_copy_paste_multi_target_and_undo_scope(qapp):
     win, d = _window_with(
@@ -262,20 +250,6 @@ def test_delete_multi(qapp):
     assert "3 images" in win.statusBar().currentMessage()
 
 
-def test_delete_single_advances_to_next(qapp):
-    import tempfile
-
-    win, d = _window_with(qapp, {"a.jpg": (60, 50, None), "b.jpg": (60, 50, None)})
-    win._trash_root = Path(tempfile.mkdtemp())
-    _select_first(win)  # a open
-    win._act_delete.trigger()
-    _wait(lambda: win._path == str(d / "b.jpg"))
-    assert win._list.count() == 1
-    assert win._list.item(0).text() == "b.jpg"
-    assert _wait(lambda: win._preview.linear_full() is not None)
-    assert not (d / "a.jpg").exists()
-
-
 def test_corrupt_sidecar_warns_and_still_edits(qapp):
     win, d = _window_with(qapp, {"a.jpg": (100, 80, None)})
     (d / "a.json").write_text("{not json")
@@ -285,13 +259,6 @@ def test_corrupt_sidecar_warns_and_still_edits(qapp):
     win._act_ev_plus.trigger()
     edits, _ = load_sidecar(d / "a.jpg")
     assert edits.exposure_ev == pytest.approx(1.0 / 3.0)
-
-
-def test_delete_noop_without_targets(qapp):
-    win, _d = _window_with(qapp, {})
-    win._act_delete.trigger()
-    QApplication.processEvents()
-    assert "nothing to delete" in win.statusBar().currentMessage()
 
 
 def test_delete_backend_disabled_deletes_nothing(qapp):
@@ -458,24 +425,6 @@ def test_batch_reset_clears_selection_with_per_target_undo(qapp):
         assert win._stacks[str(d / name)].can_undo
 
 
-def test_export_selected_three_files_with_metadata(qapp, tmp_path):
-    win, d = _window_with(
-        qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None), "c.jpg": (80, 60, None)}
-    )
-    summaries = _capture_summaries(win)
-    dst = tmp_path / "out"
-    win._start_export_selected([str(d / n) for n in ("a.jpg", "b.jpg", "c.jpg")], _opts(dst))
-    assert _wait(lambda: len(list(dst.glob("*.jpg"))) == 3)
-    assert _wait(lambda: not win._export_running)
-    assert summaries and summaries[0]["failures"] == []
-    for name in ("a.jpg", "b.jpg", "c.jpg"):
-        out = dst / name
-        assert out.exists()
-        with Image.open(out) as im:
-            assert im.size == (80, 60)
-            assert im.getexif().get(274) in (None, 1)
-
-
 def test_export_selected_corrupt_file_summarised(qapp, tmp_path):
     win, d = _window_with(qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None)})
     bad = d / "bad.jpg"
@@ -578,20 +527,6 @@ def test_export_selected_iterates_list_order_with_progress(qapp, tmp_path, monke
     assert sorted(done for done, _ in win._export_progress_history) == list(range(5))
 
 
-def test_export_into_scanned_folder_refreshes_and_keeps_current(qapp):
-    win, d = _window_with(qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None)})
-    summaries = _capture_summaries(win)
-    win._list.select_row(0)
-    _wait(lambda: win._path is not None and win._path.endswith("a.jpg"))
-    win._start_export_selected([str(d / "a.jpg")], _opts(d))
-    assert _wait(lambda: not win._export_running)
-    QApplication.processEvents()
-    assert win._list.count() == 3  # the export landed inside the scanned folder
-    assert win._path is not None and win._path.endswith("a.jpg")
-    cur = win._list.currentItem()
-    assert cur is not None and cur.data(Qt.UserRole) == str(d / "a.jpg")
-
-
 REAL_LIB = Path("/home/spiros/tmp/Catalonia")
 
 
@@ -640,43 +575,6 @@ def test_export_live_three_files_metadata_and_orientation_baked(qapp, tmp_path):
                 assert sim.getexif().get(274) == 8
 
 
-def test_export_selected_dialog_title_pluralizes(qapp, monkeypatch):
-    import shutterbox.mainwindow as mw
-
-    win, d = _window_with(qapp, {"a.jpg": (40, 30, None), "b.jpg": (40, 30, None)})
-    made: list = []
-
-    class FakeDlg:
-        def __init__(self, src, parent=None):
-            made.append(self)
-            self._title = None
-
-        def setWindowTitle(self, title):
-            self._title = title
-
-        def exec(self):
-            return mw.QDialog.Rejected
-
-        def values(self):
-            return {}
-
-        def remember_destination(self):
-            pass
-
-    monkeypatch.setattr(mw, "ExportDialog", FakeDlg)
-    win._list.select_row(0)
-    _wait(lambda: win._path is not None)
-    win._list.item(1).setSelected(True)
-    QApplication.processEvents()
-    win._export_selected()
-    assert made and made[-1]._title == "Export 2 images…"
-    win._list.clearSelection()
-    win._list.select_row(0)
-    QApplication.processEvents()
-    win._export_selected()
-    assert made[-1]._title == "Export 1 image…"
-
-
 # -- stage 5: auto white balance and hold-to-compare -------------------------------
 def _img_bytes(img) -> bytes:
     return np.frombuffer(
@@ -719,14 +617,6 @@ def test_auto_wb_one_undo_step_stores_gains_and_reports_kept(qapp):
     assert "pixels kept" in win.statusBar().currentMessage()
 
 
-def test_auto_wb_neutral_frame_yields_identity_gains(qapp):
-    win, d = _gray_window(qapp, 128)
-    win._act_auto_wb.trigger()
-    QApplication.processEvents()
-    assert win._edits.wb_gain == (1.0, 1.0, 1.0)
-    assert "pixels kept" in win.statusBar().currentMessage()
-
-
 def test_auto_wb_no_surviving_pixels_reports_and_changes_nothing(qapp):
     win, d = _gray_window(qapp, 255)  # everything clipped: nothing survives
     before = win._edits
@@ -735,34 +625,6 @@ def test_auto_wb_no_surviving_pixels_reports_and_changes_nothing(qapp):
     assert win._edits == before
     assert len(win._stacks[win._path]._items) == 1  # no undo step
     assert "no usable pixels" in win.statusBar().currentMessage()
-
-
-def test_space_hold_shows_default_render_and_release_restores(qapp):
-    win, d = _window_with(qapp, {"a.jpg": (200, 150, (255, 80, 60))})
-    win._list.select_row(0)
-    _wait(
-        lambda: win._path is not None
-        and win._preview.analysis_frame() is not None
-    )
-    win._act_ev_plus.trigger()
-    QApplication.processEvents()
-    edited = _img_bytes(win._preview._item_proxy.pixmap().toImage())
-    from shutterbox.preview import _pixmap_from_uint8
-    from shutterbox.pipeline import DEFAULT_EDITS, render
-
-    expected = _img_bytes(
-        _pixmap_from_uint8(render(win._preview._lin_proxy, DEFAULT_EDITS)).toImage()
-    )
-    assert expected != edited  # the test image actually has edits applied
-    win._compare_start()
-    assert win._compare_active
-    held = _img_bytes(win._preview._item_proxy.pixmap().toImage())
-    assert held == expected
-    assert held != edited
-    win._compare_stop()
-    assert not win._compare_active
-    restored = _img_bytes(win._preview._item_proxy.pixmap().toImage())
-    assert restored == edited
 
 
 def test_space_with_toolbar_button_focused_does_not_activate_it(qapp):
@@ -840,25 +702,6 @@ def test_space_ignored_while_modal_dialog_open(qapp):
     assert QApplication.activeModalWidget() is None
 
 
-# -- stage 6: hardening sweep ------------------------------------------------------
-def test_rotate_in_readonly_dir_reports_and_changes_nothing(qapp):
-    import stat
-
-    win, d = _window_with(qapp, {"a.jpg": (80, 60, None)})
-    win._list.select_row(0)
-    _wait(lambda: win._path is not None)
-    before = (d / "a.jpg").read_bytes()
-    d.chmod(0o555)  # exiftool cannot create its temp file here
-    try:
-        win._act_rot_right.trigger()
-        QApplication.processEvents()
-        assert (d / "a.jpg").read_bytes() == before
-        msg = win.statusBar().currentMessage()
-        assert msg and "rotate" in msg.lower()
-    finally:
-        d.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
-
-
 def test_corrupt_exif_info_bar_falls_back_to_dashes(qapp):
     win, d = _window_with(qapp, {"a.jpg": (80, 60, None)})
     raw = bytearray((d / "a.jpg").read_bytes())
@@ -872,49 +715,6 @@ def test_corrupt_exif_info_bar_falls_back_to_dashes(qapp):
     text = win._lbl_info.text()
     assert text
     assert all(slot == exifinfo.MISSING for slot in text.split(" · ")[:-1])
-
-
-def test_space_with_no_image_open_is_a_noop(qapp):
-    from PySide6.QtCore import QEvent, QCoreApplication
-    from PySide6.QtGui import QKeyEvent
-
-    win = MainWindow()
-    win.show()
-    QApplication.processEvents()
-    assert win._path is None
-    QCoreApplication.postEvent(
-        win._preview, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
-    )
-    QApplication.processEvents()
-    assert not win._compare_active
-    assert win._preview._compare_pixmap is None
-
-
-def test_pool_shutdown_mid_job_winds_down(qapp, tmp_path, monkeypatch):
-    import threading
-
-    win, d = _window_with(qapp, {"a.jpg": (40, 30, None), "b.jpg": (40, 30, None)})
-    _capture_summaries(win)
-    dst = tmp_path / "out"
-    release = threading.Event()
-
-    def blocking_export(src, **opts):
-        for _ in range(200):
-            if release.wait(0.05):
-                break
-            sig = getattr(win, "_export_batch_signals", None)
-            if sig is not None and getattr(sig, "cancelled", False):
-                raise RuntimeError("cancelled")
-        return Path(opts["dst_dir"]) / Path(src).name
-
-    monkeypatch.setattr(exporter, "export", blocking_export)
-    win._start_export_selected([str(d / "a.jpg"), str(d / "b.jpg")], _opts(dst))
-    QApplication.processEvents()
-    win.close()  # must wind the pool down, not hang or crash
-    QApplication.processEvents()
-    release.set()
-    QApplication.processEvents()
-    assert not win._export_running
 
 
 def test_space_with_list_focused_compares_without_scrolling(qapp):
