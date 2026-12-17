@@ -1,19 +1,22 @@
-"""FreeDesktop trash backend (manual), per Probe 1.
+"""Trash backend: ``gio trash`` when available, manual freedesktop fallback.
 
-Probe 1 findings on this machine: ``gio trash`` exists but refuses this
-filesystem ("system internal mounts"); ``trash-put`` is absent;
-``~/.local/share/Trash`` exists and accepts manual entries. The manual
-backend is therefore primary here.
+Probe 1 (Rev 5) found ``gio trash`` refusing this filesystem and ``trash-put``
+absent, so a manual freedesktop backend was written. Re-probed 2026-12-17:
+gio 2.72 trashes files on this filesystem correctly (restorable ``.trashinfo``
+entries in ``~/.local/share/Trash``), so the standard tool is primary again
+and the manual backend remains the fallback for machines without gio.
+Passing ``trash_root`` pins the manual backend to that root (tests, custom
+roots); ``backend="manual"`` forces it otherwise.
 
-Single-filesystem assumption (plan): the app works with one folder at a
-time on the same filesystem as the home trash, so there is no per-mount
-``.Trash-<uid>`` handling. The trash root is a parameter so tests can point
-it at a temporary directory instead of the real one.
+Neither Qt nor the Python standard library exposes a trash API, so there is
+no in-process cross-platform option; a future port to macOS/Windows would go
+through send2trash or per-platform APIs. This app is Linux-only for now.
 """
 
 from __future__ import annotations
 
 import shutil
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -39,12 +42,51 @@ def _collision(stem: str, suffix: str, files: Path) -> Path:
     return dest
 
 
-def trash_file(path: str | Path, trash_root: Path | None = None) -> Path:
-    """Move ``path`` into the freedesktop trash; returns the trash path."""
+def _gio_trash(src: Path) -> bool:
+    """True when gio accepted the file; False when it is missing/refused."""
+    gio = shutil.which("gio")
+    if gio is None:
+        return False
+    proc = subprocess.run(
+        [gio, "trash", str(src)], capture_output=True, check=False
+    )
+    return proc.returncode == 0
+
+
+def trash_file(
+    path: str | Path,
+    trash_root: Path | None = None,
+    backend: str = "auto",
+) -> Path | None:
+    """Move ``path`` into the trash; returns the manual-backend destination.
+
+    ``backend`` is "auto" (gio first, manual fallback), "gio" (no fallback)
+    or "manual". An explicit ``trash_root`` implies "manual" on that root.
+    """
     src = Path(path)
+    if backend not in ("auto", "gio", "manual"):
+        raise ValueError(f"unknown trash backend: {backend!r}")
     if not src.exists():
         raise TrashError(f"cannot trash {src.name}: no such file")
-    root = Path(trash_root) if trash_root is not None else default_trash_root()
+    if trash_root is not None or backend == "manual":
+        root = Path(trash_root) if trash_root is not None else default_trash_root()
+        return _trash_manual(src, root)
+    if backend == "gio":
+        gio = shutil.which("gio")
+        if gio is None:
+            raise TrashError("gio is not installed")
+        proc = subprocess.run([gio, "trash", str(src)], capture_output=True, check=False)
+        if proc.returncode != 0:
+            err = proc.stderr.decode(errors="replace").strip()
+            raise TrashError(f"gio trash failed: {err or proc.returncode}")
+        return None
+    if _gio_trash(src):
+        return None
+    return _trash_manual(src, default_trash_root())
+
+
+def _trash_manual(src: Path, root: Path) -> Path:
+    """Minimal freedesktop trash move; returns the destination path."""
     files = root / _FILES
     info = root / _INFO
     try:
@@ -73,13 +115,14 @@ def trash_file(path: str | Path, trash_root: Path | None = None) -> Path:
 
 def trash_paths(
     paths: list[str | Path], trash_root: Path | None = None
-) -> list[Path]:
+) -> list[Path | None]:
     """Trash each path in order; raises TrashError on the first failure.
 
     Files already moved stay moved (the freedesktop trash has no rollback);
-    the caller reports whatever moved before the error.
+    the caller reports whatever moved before the error. Entries are None for
+    gio-trashed files, whose destination gio does not report.
     """
-    moved: list[Path] = []
+    moved: list[Path | None] = []
     for p in paths:
         moved.append(trash_file(p, trash_root))
     return moved

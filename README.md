@@ -245,11 +245,12 @@ list.
 ## Known limitations
 
 - **JPEG input only.** HEIC is an export format, not an input format.
-- **Trash backend** is the manual freedesktop home trash
-  (`~/.local/share/Trash`): on this machine `gio trash` refuses the
-  filesystem and `trash-put` is absent. Single-filesystem assumption: one
-  folder at a time on the home filesystem; no per-mount `.Trash-<uid>`
-  handling.
+- **Trash backend**: `gio trash` when installed (re-probed 2026-12-17:
+  gio 2.72 accepts this filesystem and writes restorable `.trashinfo`
+  entries in `~/.local/share/Trash`), falling back to the manual freedesktop
+  home trash on machines without gio. The manual fallback keeps the
+  single-filesystem assumption: one folder at a time on the home
+  filesystem; no per-mount `.Trash-<uid>` handling.
 - **Undo is session-only** and per image; the sidecar is the floor.
 - **HEIC metadata** is carried by an exiftool second pass over the encoded
   file (EXIF + MakerNotes verified present in exports); anything the pass
