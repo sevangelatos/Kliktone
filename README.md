@@ -251,7 +251,7 @@ Toolbar glyphs are vendored from **Tabler Icons** (outline style, MIT
 license): 25 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
 `contrast-minus`, `shadows-plus`, `shadows-minus`), the two saturation
 rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour) and
-the application icon (`camera-vintage`, a monochrome line-art 1900s box
+the application icon (`camera-vintage`, a flat-colour stylised 1900s box
 camera, window icon and About box) are hand-drawn for this
 project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
 list.
