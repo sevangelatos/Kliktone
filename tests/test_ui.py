@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -49,11 +51,25 @@ def _wait(cond, timeout_s: float = 10.0) -> bool:
     return cond()
 
 
+_GRAD_CACHE: dict[tuple[int, int], Path] = {}
+_GRAD_DIR: Path | None = None
+
+
 def _gradient_jpeg(path, w: int = 200, h: int = 100):
-    x = np.linspace(0, 255, w, dtype=np.uint8)
-    row = np.tile(x, (h, 1))
-    arr = np.stack([row, (row // 2).astype(np.uint8), np.full((h, w), 128, np.uint8)], -1)
-    Image.fromarray(arr).save(path, quality=95)
+    """Encode each shape once per session, copy per test."""
+    global _GRAD_DIR
+    key = (w, h)
+    src = _GRAD_CACHE.get(key)
+    if src is None:
+        if _GRAD_DIR is None:
+            _GRAD_DIR = Path(tempfile.mkdtemp(prefix="shutterbox-grad-"))
+        src = _GRAD_DIR / f"grad_{w}x{h}.jpg"
+        x = np.linspace(0, 255, w, dtype=np.uint8)
+        row = np.tile(x, (h, 1))
+        arr = np.stack([row, (row // 2).astype(np.uint8), np.full((h, w), 128, np.uint8)], -1)
+        Image.fromarray(arr).save(src, quality=95)
+        _GRAD_CACHE[key] = src
+    shutil.copy(src, path)
     return path
 
 
@@ -91,7 +107,7 @@ def test_corrupt_jpeg_skipped_with_status(qapp, tmp_path):
     lst.status.connect(messages.append)
     assert lst.open_directory(tmp_path) == 2  # scan counts both JPEGs
     assert lst.wait_for_thumbs()
-    _wait(lambda: lst.count() == 1)
+    assert _wait(lambda: lst.count() == 1)
     assert lst.count() == 1
     assert any("broken.jpg" in m for m in messages)
 
@@ -231,7 +247,7 @@ def _open_first(win):
     item = win._list.item(0)
     assert item is not None
     item.setSelected(True)
-    _wait(lambda: win._path is not None)
+    assert _wait(lambda: win._path is not None)
 
 
 def test_ev_button_updates_sidecar_readout_and_undo(qapp, tmp_path):
@@ -403,7 +419,7 @@ def _window3(qapp, tmp_path):
     win.open_directory(tmp_path)
     win._list.wait_for_thumbs(30000)
     win._list.select_row(0)
-    _wait(lambda: win._path is not None)
+    assert _wait(lambda: win._path is not None)
     return win
 
 
@@ -474,16 +490,16 @@ def test_delete_selects_successor_without_wrap(qapp, tmp_path):
     trash = tmp_path / "trash"
     win._trash_root = trash
     win._list.select_row(0)
-    _wait(lambda: win._path is not None)
+    assert _wait(lambda: win._path is not None)
     win._act_delete.trigger()
-    _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
+    assert _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
     assert win._path.endswith("b.jpg")
     assert win._lbl_num.text() == "1/2"
     # deleting the last row stays at the removal point (no wrap to the first)
     win._list.select_row(1)
-    _wait(lambda: win._path.endswith("c.jpg"))
+    assert _wait(lambda: win._path.endswith("c.jpg"))
     win._act_delete.trigger()
-    _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
+    assert _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
     assert win._path.endswith("b.jpg")
     assert win._lbl_num.text() == "1/1"
 
@@ -492,10 +508,10 @@ def test_open_image_pushes_edits_no_bleed(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     win._act_ev_plus.trigger()
     win._act_ev_plus.trigger()  # a.jpg now carries +2/3 EV
-    _wait(lambda: load_sidecar(tmp_path / "a.jpg")[0].exposure_ev == 2 / 3)
+    assert _wait(lambda: load_sidecar(tmp_path / "a.jpg")[0].exposure_ev == 2 / 3)
     win._nav(1)  # open b.jpg
-    _wait(lambda: win._path.endswith("b.jpg") and win._preview.linear_full() is not None)
-    _wait(lambda: win._preview._lin_proxy is not None)
+    assert _wait(lambda: win._path.endswith("b.jpg") and win._preview.linear_full() is not None)
+    assert _wait(lambda: win._preview._lin_proxy is not None)
     QApplication.processEvents()
     # the preview must render b.jpg through b.jpg's own (default) edits
     assert win._preview._edits == Edits()
@@ -585,7 +601,7 @@ def test_sort_batch_matches_per_file_and_falls_back(qapp, tmp_path, monkeypatch)
 def test_refresh_keeps_current_and_nearest_row(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     win._list.select_row(1)
-    _wait(lambda: win._path.endswith("b.jpg"))
+    assert _wait(lambda: win._path.endswith("b.jpg"))
     win.open_directory(tmp_path)  # rescan: b still there
     QApplication.processEvents()
     assert win._path.endswith("b.jpg")
@@ -750,7 +766,7 @@ def test_toolbar_cluster_arrangement(qapp, tmp_path):
 def test_space_hold_is_exactly_two_events(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     prev = win._preview
-    _wait(lambda: prev._lin_proxy is not None)
+    assert _wait(lambda: prev._lin_proxy is not None)
     win._step_contrast(5)  # edited view must differ from the compare view
     QApplication.processEvents()
     edited = prev._item_proxy.pixmap().toImage()
@@ -795,7 +811,7 @@ def test_compare_survives_async_redisplay(qapp, tmp_path):
     # view reverted to the edited image ~0.5 s after the press
     win = _window3(qapp, tmp_path)
     prev = win._preview
-    _wait(lambda: prev._lin_proxy is not None and prev._lin_full is not None)
+    assert _wait(lambda: prev._lin_proxy is not None and prev._lin_full is not None)
     win._step_contrast(5)  # edited view must differ from the compare view
     QApplication.processEvents()
     QApplication.sendEvent(
@@ -822,7 +838,7 @@ def test_compare_survives_async_redisplay(qapp, tmp_path):
 
 def test_compare_resets_on_deactivate_and_modal(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
-    _wait(lambda: win._preview._lin_proxy is not None)
+    assert _wait(lambda: win._preview._lin_proxy is not None)
     QApplication.sendEvent(
         win, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
     )
@@ -864,28 +880,35 @@ def test_marker_recomposes_after_eviction_on_every_mutation_path(qapp, tmp_path)
     win._list.wait_for_thumbs(30000)
     QApplication.processEvents()
     win._list.select_row(0)
-    _wait(lambda: win._path == str(a))
+    assert _wait(lambda: win._path == str(a))
 
-    def mutate_and_expect(trigger, want_dot):
+    def mutate_and_expect(label, trigger, want_dot):
         win._list._cache.pop(str(a), None)  # simulate an LRU eviction
         trigger()
         assert win._list.wait_for_thumbs(30000)
         QApplication.processEvents()
-        assert _wait(lambda: _has_dot(win, a) is want_dot), (
-            f"dot {want_dot} never landed after {trigger.__name__ if hasattr(trigger, '__name__') else 'mutation'}"
-        )
+        if not _wait(lambda: _has_dot(win, a) is want_dot):
+            from shutterbox.sidecar import load as load_sidecar_dbg
 
-    mutate_and_expect(win._act_c_plus.trigger, True)
-    mutate_and_expect(win.undo, False)
-    mutate_and_expect(win.redo, True)
+            assert False, (
+                f"dot {want_dot} never landed after {label}: "
+                f"sidecar={load_sidecar_dbg(a)} "
+                f"edited={str(a) in win._list._edited} "
+                f"cached={str(a) in win._list._cache} "
+                f"dot={_has_dot(win, a)}"
+            )
+
+    mutate_and_expect("c_plus", win._act_c_plus.trigger, True)
+    mutate_and_expect("undo", win.undo, False)
+    mutate_and_expect("redo", win.redo, True)
     win._act_copy.trigger()
-    mutate_and_expect(win._act_paste.trigger, True)
+    mutate_and_expect("paste", win._act_paste.trigger, True)
     win._list.clearSelection()
     win._list.item(0).setSelected(True)
     win._list.item(1).setSelected(True)
-    mutate_and_expect(win._act_apply_sel.trigger, True)
-    mutate_and_expect(win._act_reset.trigger, False)
-    mutate_and_expect(win._act_auto_wb.trigger, True)
+    mutate_and_expect("apply_sel", win._act_apply_sel.trigger, True)
+    mutate_and_expect("reset", win._act_reset.trigger, False)
+    mutate_and_expect("auto_wb", win._act_auto_wb.trigger, True)
     win.close()
 
 
@@ -924,8 +947,8 @@ def test_rotate_reloads_preview_and_refreshes_thumb(qapp, tmp_path):
     win.open_directory(tmp_path)
     win._list.wait_for_thumbs(30000)
     win._list.select_row(0)
-    _wait(lambda: win._path is not None)
-    _wait(lambda: win._preview.linear_full() is not None)
+    assert _wait(lambda: win._path is not None)
+    assert _wait(lambda: win._preview.linear_full() is not None)
     assert win._preview.linear_full().shape == (100, 200, 3)
     assert str(p) in win._list._cache
     win._act_rot_right.trigger()
@@ -951,14 +974,14 @@ def test_rotate_reloads_preview_and_refreshes_thumb(qapp, tmp_path):
 
 def test_info_bar_text_and_recompute(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
-    _wait(lambda: win._lbl_info.text() != "")
+    assert _wait(lambda: win._lbl_info.text() != "")
     text = win._lbl_info.text()
     assert text.count(" · ") == 6
     assert win._lbl_info.toolTip() == text
     # the gradient fixtures carry no EXIF: every slot but KB is a dash
     assert text.startswith("– · – · – · – · – · ")
     win._nav(1)
-    _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
+    assert _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
     assert win._lbl_info.text() == text
     # recomputed after a refresh too (decision 24)
     win.open_directory(tmp_path)

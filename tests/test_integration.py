@@ -74,19 +74,33 @@ def _wait(cond, timeout_s: float = 20.0) -> bool:
     return cond()
 
 
+_WIN_CACHE: dict = {}
+_WIN_DIR: Path | None = None
+
+
 def _window_with(qapp, files: dict[str, tuple[int, int, tuple | None]]) -> tuple[MainWindow, Path]:
-    """files: name -> (w, h, patch_rgb or None)."""
+    """files: name -> (w, h, patch_rgb or None). Each shape+patch is encoded
+    once per session and copied per test."""
+    global _WIN_DIR
     import tempfile
 
+    if _WIN_DIR is None:
+        _WIN_DIR = Path(tempfile.mkdtemp(prefix="shutterbox-win-"))
     d = Path(tempfile.mkdtemp())
     for name, (w, h, patch) in files.items():
-        x = np.linspace(0, 255, w, dtype=np.uint8)
-        arr = np.stack([np.tile(x, (h, 1)), (np.tile(x, (h, 1)) // 2), np.full((h, w), 128, np.uint8)], -1)
-        if patch is not None:
-            r, g, b = patch
-            cx, cy = w // 2, h // 2
-            arr[cy - 30 : cy + 30, cx - 30 : cx + 30] = (r, g, b)
-        Image.fromarray(arr).save(d / name, quality=95)
+        key = (w, h, patch)
+        src = _WIN_CACHE.get(key)
+        if src is None:
+            x = np.linspace(0, 255, w, dtype=np.uint8)
+            arr = np.stack([np.tile(x, (h, 1)), (np.tile(x, (h, 1)) // 2), np.full((h, w), 128, np.uint8)], -1)
+            if patch is not None:
+                r, g, b = patch
+                cx, cy = w // 2, h // 2
+                arr[cy - 30 : cy + 30, cx - 30 : cx + 30] = (r, g, b)
+            src = _WIN_DIR / f"win_{len(_WIN_CACHE)}.jpg"
+            Image.fromarray(arr).save(src, quality=95)
+            _WIN_CACHE[key] = src
+        shutil.copy(src, d / name)
     win = MainWindow()
     win.show()
     win.open_directory(d)
@@ -97,8 +111,8 @@ def _window_with(qapp, files: dict[str, tuple[int, int, tuple | None]]) -> tuple
 def _select_first(win):
     win._list.clearSelection()
     win._list.item(0).setSelected(True)
-    _wait(lambda: win._path is not None)
-    _wait(lambda: win._preview.linear_full() is not None)
+    assert _wait(lambda: win._path is not None)
+    assert _wait(lambda: win._preview.linear_full() is not None)
 
 
 # -- picker -----------------------------------------------------------------------
@@ -109,7 +123,7 @@ def test_picker_neutralizes_patch_in_one_undo_step(qapp, tmp_path):
     win, d = _window_with(qapp, {"warm.jpg": (300, 200, patch)})
     _select_first(win)
     win._preview.picker_clicked.emit(150, 100)
-    _wait(lambda: (d / "warm.json").exists())
+    assert _wait(lambda: (d / "warm.json").exists())
     edits, _ = load_sidecar(d / "warm.jpg")
     assert edits.temperature_k == 4500
     assert edits.tint == 0
@@ -150,7 +164,7 @@ def test_picker_real_photo_reduces_cast(qapp):
 
     before = dev(lin0)
     win._preview.picker_clicked.emit(x, y)
-    _wait(lambda: (d / "real.json").exists() or "neutral" in win.statusBar().currentMessage())
+    assert _wait(lambda: (d / "real.json").exists() or "neutral" in win.statusBar().currentMessage())
     msg = win.statusBar().currentMessage()
     if "already neutral" in msg:
         return  # genuinely neutral object: nothing to do (also a pass)
@@ -182,14 +196,14 @@ def test_copy_paste_multi_target_and_undo_scope(qapp):
     win._list.item(1).setSelected(True)
     win._list.item(2).setSelected(True)
     QApplication.processEvents()
-    _wait(lambda: win._path == str(d / "b.jpg"))
+    assert _wait(lambda: win._path == str(d / "b.jpg"))
     win._act_paste.trigger()
     for name in ("b", "c"):
         edits, _ = load_sidecar(d / f"{name}.jpg")
         assert edits == a_edits
 
     # undo on b reverts b only
-    _wait(lambda: win._path == str(d / "b.jpg"))
+    assert _wait(lambda: win._path == str(d / "b.jpg"))
     win._act_undo.trigger()
     b_back, _ = load_sidecar(d / "b.jpg")
     c_keep, _ = load_sidecar(d / "c.jpg")
@@ -290,7 +304,7 @@ def test_paste_after_copy_of_deleted_image(qapp):
     win._act_ev_plus.trigger()
     win._act_copy.trigger()
     win._act_delete.trigger()  # a gone, b open
-    _wait(lambda: win._path == str(d / "b.jpg"))
+    assert _wait(lambda: win._path == str(d / "b.jpg"))
     win._list.clearSelection()
     QApplication.processEvents()
     win._act_paste.trigger()
@@ -331,7 +345,7 @@ def test_export_while_picker_armed(qapp, monkeypatch):
     monkeypatch.setattr(ExportDialog, "remember_destination", lambda self: None)
     summaries = _capture_summaries(win)
     win._export_all()
-    _wait(lambda: not win._export_running)
+    assert _wait(lambda: not win._export_running)
     assert list(dst.glob("a.jpg"))
     assert win._preview.picker_active()  # picker survives the export
     assert win._act_export.isEnabled()
@@ -359,7 +373,7 @@ def test_export_into_scan_dir_refreshes_list(qapp):
     win._scan_dir = d
     _capture_summaries(win)
     win._on_batch_finished({"ok": [str(out2)], "failures": []})
-    _wait(lambda: win._list.count() == 2)
+    assert _wait(lambda: win._list.count() == 2)
     names = [win._list.item(i).text() for i in range(win._list.count())]
     assert "a.jpg" in names and out2.name in names
     assert "list refreshed" in win.statusBar().currentMessage()
@@ -390,9 +404,9 @@ def test_apply_to_selected_skips_current_and_undo_per_target(qapp):
         qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None), "c.jpg": (80, 60, None)}
     )
     win._list.select_row(0)
-    _wait(lambda: win._path is not None)
+    assert _wait(lambda: win._path is not None)
     win._act_ev_plus.trigger()
-    _wait(lambda: load_sidecar(d / "a.jpg")[0].exposure_ev > 0)
+    assert _wait(lambda: load_sidecar(d / "a.jpg")[0].exposure_ev > 0)
     for row in (1, 2):  # keep row 0 selected: selection includes the current image
         win._list.item(row).setSelected(True)
     win._act_apply_sel.trigger()
@@ -412,10 +426,10 @@ def test_batch_reset_clears_selection_with_per_target_undo(qapp):
         qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None), "c.jpg": (80, 60, None)}
     )
     win._list.select_row(0)
-    _wait(lambda: win._path is not None)
+    assert _wait(lambda: win._path is not None)
     win._act_ev_plus.trigger()
     win._act_ev_plus.trigger()
-    _wait(lambda: load_sidecar(d / "a.jpg")[0].exposure_ev > 0)
+    assert _wait(lambda: load_sidecar(d / "a.jpg")[0].exposure_ev > 0)
     for row in (1, 2):  # keep row 0 selected: selection includes the current image
         win._list.item(row).setSelected(True)
     win._act_reset.trigger()
@@ -595,7 +609,7 @@ def _gray_window(qapp, value=128):
     win.open_directory(d)
     win._list.wait_for_thumbs(30000)
     win._list.select_row(0)
-    _wait(
+    assert _wait(
         lambda: win._path is not None
         and win._preview.analysis_frame() is not None
     )
@@ -605,7 +619,7 @@ def _gray_window(qapp, value=128):
 def test_auto_wb_one_undo_step_stores_gains_and_reports_kept(qapp):
     win, d = _window_with(qapp, {"warm.jpg": (200, 150, (255, 80, 60))})
     win._list.select_row(0)
-    _wait(
+    assert _wait(
         lambda: win._path is not None
         and win._preview.analysis_frame() is not None
     )
@@ -636,7 +650,7 @@ def test_space_with_toolbar_button_focused_does_not_activate_it(qapp):
 
     win, d = _window_with(qapp, {"a.jpg": (200, 150, (255, 80, 60))})
     win._list.select_row(0)
-    _wait(
+    assert _wait(
         lambda: win._path is not None
         and win._preview.analysis_frame() is not None
     )
@@ -685,7 +699,7 @@ def test_space_ignored_while_modal_dialog_open(qapp):
 
     win, d = _window_with(qapp, {"a.jpg": (200, 150, (255, 80, 60))})
     win._list.select_row(0)
-    _wait(
+    assert _wait(
         lambda: win._path is not None
         and win._preview.analysis_frame() is not None
     )
@@ -712,7 +726,7 @@ def test_corrupt_exif_info_bar_falls_back_to_dashes(qapp):
     win.open_directory(d)
     win._list.wait_for_thumbs(30000)
     win._list.select_row(0)
-    _wait(lambda: win._path is not None)
+    assert _wait(lambda: win._path is not None)
     QApplication.processEvents()
     text = win._lbl_info.text()
     assert text
@@ -727,7 +741,7 @@ def test_space_with_list_focused_compares_without_scrolling(qapp):
         qapp, {f"{i}.jpg": (200, 150, (255, 80, 60)) for i in range(30)}
     )
     win._list.select_row(0)
-    _wait(
+    assert _wait(
         lambda: win._path is not None
         and win._preview.analysis_frame() is not None
     )

@@ -20,7 +20,6 @@ from shutterbox.imagelist import _THUMB_PUMP_CAP, ImageList
 from shutterbox.pipeline import Edits
 from shutterbox.preview import Preview
 
-LIBRARY = Path("/home/spiros/tmp/Catalonia")
 
 
 def _wait(cond, timeout_s: float = 20.0) -> bool:
@@ -33,13 +32,16 @@ def _wait(cond, timeout_s: float = 20.0) -> bool:
     return cond()
 
 
-def _big_jpeg() -> Path:
-    if not LIBRARY.is_dir():
-        pytest.skip("library directory not present")
-    files = sorted(LIBRARY.glob("*.jpg"))
-    if not files:
-        pytest.skip("library has no JPEGs")
-    return files[0]
+def _layered_jpeg(tmp_path, monkeypatch, w=640, h=480) -> Path:
+    """Synthetic source with two tiers: PROXY_MAX shrinks so even a small
+    image proxies down and 1:1 demands the full res."""
+    monkeypatch.setattr("shutterbox.preview.PROXY_MAX", 300)
+    p = tmp_path / "layered.jpg"
+    x = np.linspace(0, 255, w, dtype=np.uint8)
+    row = np.tile(x, (h, 1))
+    arr = np.stack([row, row // 2, np.full((h, w), 128, np.uint8)], -1)
+    Image.fromarray(arr).save(p, quality=95)
+    return p
 
 
 def _small_jpegs(directory: Path, n: int) -> list[Path]:
@@ -107,10 +109,10 @@ def test_render_matches_reference_within_two_lsb():
         assert np.max(np.abs(got - ref)) <= 2
 
 
-def test_full_res_triggers_past_proxy_scale(qapp, tmp_path):
+def test_full_res_triggers_past_proxy_scale(qapp, tmp_path, monkeypatch):
     """Decision 14: zoom past the proxy's linear scale falls back to full
     res even below 100% (a 50% draft proxy at 55% view scale upscales)."""
-    src = _big_jpeg()
+    src = _layered_jpeg(tmp_path, monkeypatch)
     prev = Preview()
     prev.resize(800, 600)
     prev.show()
@@ -131,7 +133,7 @@ def test_full_res_triggers_past_proxy_scale(qapp, tmp_path):
     prev.load(str(src))
     assert _wait(lambda: prev._lin_proxy is not None and prev._lin_full is not None)
     r = prev._proxy_scale
-    assert r < 0.9, "16 MP source should proxy-downscale well below 1"
+    assert r < 0.9, "source should proxy-downscale well below 1"
     prev._apply_scale(r - 0.05)  # within proxy detail: stay on the proxy
     QApplication.processEvents()
     assert calls == [], "full-res render requested below the proxy scale"
@@ -141,8 +143,8 @@ def test_full_res_triggers_past_proxy_scale(qapp, tmp_path):
     prev.close()
 
 
-def test_full_res_is_demand_only(qapp, tmp_path):
-    src = _big_jpeg()
+def test_full_res_is_demand_only(qapp, tmp_path, monkeypatch):
+    src = _layered_jpeg(tmp_path, monkeypatch)
     prev = Preview()
     prev.resize(800, 600)
     prev.show()
@@ -184,7 +186,7 @@ def test_full_res_is_demand_only(qapp, tmp_path):
 
 # -- thumbnail pump ------------------------------------------------------------------
 def test_thumb_pump_caps_and_follows_viewport(qapp, tmp_path):
-    _small_jpegs(tmp_path, 300)
+    _small_jpegs(tmp_path, 90)
     lst = ImageList()
     lst.resize(400, 600)
     lst.show()
@@ -202,12 +204,11 @@ def test_thumb_pump_caps_and_follows_viewport(qapp, tmp_path):
     # scroll far away: the pump must follow, still capped
     lst.verticalScrollBar().setValue(lst.verticalScrollBar().maximum() // 2)
     QApplication.processEvents()
+    mid = lst.count() // 2
     for _ in range(60):
         QApplication.processEvents()
         assert len(lst._pending) <= _THUMB_PUMP_CAP
-        row = next(
-            (r for r in range(150, 160) if lst.path_of(r)), None
-        )
+        row = next((r for r in range(mid, mid + 10) if lst.path_of(r)), None)
         if row is not None and lst.path_of(row) in lst._cache:
             break
         time.sleep(0.01)
