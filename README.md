@@ -95,13 +95,15 @@ with the toolbar, so every path below has exactly one implementation.
 6. **Help → About** — build and attribution notice.
 
 Toolbar, left to right: collapse list, open folder, export, export
-selected, undo, redo, reset, picker, exposure cluster, temperature
-cluster, tint cluster, contrast cluster, shadows cluster, saturation
-cluster, rotate left,
-rotate right; zoom cluster at the right end. The six adjustment
-clusters carry signed numeric readouts in fixed-width boxes, so the
-toolbar never reflows as values change. Delete lives in the Edit menu
-and on the Del key, not on the toolbar.
+selected, undo, redo, reset, copy, paste, exposure cluster, temperature
+cluster, picker + auto white balance, tint cluster, contrast cluster,
+shadows cluster, saturation cluster; zoom cluster at the right end.
+Cluster boundaries are separators, except inside the WB block
+(temperature, picker/auto-WB, tint) which gaps alone separate. The six
+adjustment clusters carry signed numeric readouts in fixed-width boxes,
+so the toolbar never reflows as values change. Rotate and delete live in
+the Edit menu and on their keys (Ctrl+Left/Ctrl+Right and Del), not on
+the toolbar.
 
 ### Comparing (hold-to-compare)
 

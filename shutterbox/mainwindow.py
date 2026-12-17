@@ -228,7 +228,6 @@ class MainWindow(QMainWindow):
         )
         self._act_open.setShortcut("Ctrl+O")
         tb.addAction(self._act_open)
-        tb.addSeparator()
 
         self._act_export = self._action(
             "share", "Export current… (Ctrl+E)", self._export_current
@@ -272,14 +271,15 @@ class MainWindow(QMainWindow):
             "rotate-clockwise", "Rotate right (Ctrl+Right)", lambda: self._rotate("right")
         )
         self._act_rot_right.setShortcut("Ctrl+Right")
-        tb.addActions([self._act_rot_left, self._act_rot_right])
-        tb.addSeparator()
+        # rotate stays menu- and shortcut-only: no toolbar buttons
 
         self._act_picker = self._action("color-picker", "Picker (P)", self._toggle_picker)
         self._act_picker.setCheckable(True)
         self._act_picker.setShortcut("P")
-        tb.addAction(self._act_picker)
-        tb.addSeparator()
+        self._act_auto_wb = self._action(
+            "temperature", "Auto white balance (A)", self._apply_auto_wb
+        )
+        self._act_auto_wb.setShortcut("A")
 
         self._lbl_ev = QLabel(_fmt_ev(0.0))
         self._lbl_k = QLabel("0 K")
@@ -302,7 +302,7 @@ class MainWindow(QMainWindow):
             "plus", "Exposure +⅓ EV (=)", lambda: self._step_exposure(1)
         )
         self._act_ev_plus.setShortcut("=")
-        self._add_readout(self._act_ev_minus, self._lbl_ev, self._act_ev_plus)
+        self._add_readout(self._act_ev_minus, self._lbl_ev, self._act_ev_plus, separator=True)
 
         self._act_k_minus = self._action(
             "temperature-minus", "Temperature −250 K (,)", lambda: self._step_temperature(-1)
@@ -313,6 +313,11 @@ class MainWindow(QMainWindow):
         )
         self._act_k_plus.setShortcut(".")
         self._add_readout(self._act_k_minus, self._lbl_k, self._act_k_plus)
+        # WB tools cluster: picker and auto-WB sit inside the WB block
+        # (K | tools | tint), separated by gaps only
+        tb.addAction(self._act_picker)
+        tb.addAction(self._act_auto_wb)
+        tb.addWidget(self._gap())
 
         self._act_t_minus = self._action(
             "droplet-minus", "Tint −10 ([)", lambda: self._step_tint(-1)
@@ -322,7 +327,7 @@ class MainWindow(QMainWindow):
             "droplet-plus", "Tint +10 (])", lambda: self._step_tint(1)
         )
         self._act_t_plus.setShortcut("]")
-        self._add_readout(self._act_t_minus, self._lbl_tint, self._act_t_plus)
+        self._add_readout(self._act_t_minus, self._lbl_tint, self._act_t_plus, separator=True)
 
         self._act_c_minus = self._action(
             "contrast-minus", "Contrast −10 (;)", lambda: self._step_contrast(-1)
@@ -340,8 +345,8 @@ class MainWindow(QMainWindow):
             "shadows-plus", "Shadows +10 (Alt+Down)", lambda: self._step_shadows(1)
         )
         self._act_s_plus.setShortcut("Alt+Down")
-        self._add_readout(self._act_c_minus, self._lbl_c, self._act_c_plus)
-        self._add_readout(self._act_s_minus, self._lbl_s, self._act_s_plus)
+        self._add_readout(self._act_c_minus, self._lbl_c, self._act_c_plus, separator=True)
+        self._add_readout(self._act_s_minus, self._lbl_s, self._act_s_plus, separator=True)
 
         self._act_sat_minus = self._action(
             "saturation-minus", "Saturation −10 (s)", lambda: self._step_saturation(-1)
@@ -352,12 +357,6 @@ class MainWindow(QMainWindow):
         )
         self._act_sat_plus.setShortcut("Shift+S")
         self._add_readout(self._act_sat_minus, self._lbl_sat, self._act_sat_plus)
-
-        self._act_auto_wb = self._action(
-            "temperature", "Auto white balance (A)", self._apply_auto_wb
-        )
-        self._act_auto_wb.setShortcut("A")
-        tb.addAction(self._act_auto_wb)
 
         self._act_delete = self._action(
             "trash", "Delete to trash (Del)", self._delete_selected
@@ -545,11 +544,16 @@ class MainWindow(QMainWindow):
         label.setMinimumWidth(label.fontMetrics().horizontalAdvance(widest))
         label.setAlignment(Qt.AlignCenter)
 
-    def _add_readout(self, left: QAction, label: QLabel, right: QAction) -> None:
+    def _add_readout(
+        self, left: QAction, label: QLabel, right: QAction, separator: bool = False
+    ) -> None:
         self._tb.addAction(left)
         self._tb.addWidget(label)
         self._tb.addAction(right)
-        self._tb.addWidget(self._gap())
+        if separator:
+            self._tb.addSeparator()
+        else:
+            self._tb.addWidget(self._gap())
 
     # -- toolbar handlers ------------------------------------------------------------
     def _on_open_folder(self) -> None:
