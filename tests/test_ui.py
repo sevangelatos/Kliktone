@@ -1186,7 +1186,7 @@ def test_toolbar_cluster_arrangement(qapp, tmp_path):
         < acts.index(win._act_c_minus)
     )
 
-    def readout(minus, plus, label, sep):
+    def readout(minus, plus, label, sep, between=None):
         i = acts.index(minus)
         assert acts[i + 1] is plus  # the step buttons sit adjacent
         label_act = next(
@@ -1194,9 +1194,19 @@ def test_toolbar_cluster_arrangement(qapp, tmp_path):
             if isinstance(a, QWidgetAction) and a.defaultWidget() is label
         )
         assert acts.index(label_act) == i + 2  # value label after them
-        assert acts[i + 3].isSeparator() is sep
+        nxt = i + 3
+        if between is not None:
+            assert acts[nxt] is between  # rides in the cluster after the label
+            nxt += 1
+        assert acts[nxt].isSeparator() is sep
 
-    readout(win._act_ev_minus, win._act_ev_plus, win._lbl_ev, True)
+    readout(
+        win._act_ev_minus,
+        win._act_ev_plus,
+        win._lbl_ev,
+        True,
+        between=win._act_protect,
+    )
     readout(win._act_k_minus, win._act_k_plus, win._lbl_k, True)
     readout(win._act_t_minus, win._act_t_plus, win._lbl_tint, True)
     # the WB tools pair carries no separator inside, and is fenced by one
