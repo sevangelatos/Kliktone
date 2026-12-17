@@ -100,7 +100,8 @@ with the toolbar, so every path below has exactly one implementation.
 Toolbar, left to right: collapse list, open folder, export, export
 selected, undo, redo, reset, copy, paste, exposure cluster, temperature
 cluster, tint cluster, picker + auto white balance, contrast cluster,
-shadows cluster, saturation cluster; zoom cluster at the right end.
+shadows cluster, saturation cluster, favorite star; zoom cluster at the
+right end.
 Every cluster boundary is a separator. Inside each adjustment cluster the
 two step buttons sit adjacent with the signed numeric readout in a
 fixed-width box after them, so the toolbar never reflows as values
@@ -257,7 +258,8 @@ license): 20 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
 `contrast-minus`, `shadows-plus`, `shadows-minus`), the two saturation
 rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour), the
 export tray glyph (`export`), the reset-edits glyph (`refresh`, a clock ring
-with a counter-clockwise arrow) and the application icon (`camera-vintage`, a
+with a counter-clockwise arrow), the favorite star pair (`star`,
+`star-filled`) and the application icon (`camera-vintage`, a
 flat-colour stylised 1900s box camera, window icon and About box) are
 hand-drawn for this project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
 list.

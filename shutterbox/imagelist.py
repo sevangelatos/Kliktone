@@ -9,12 +9,16 @@ flight, refilled debounced on scroll/resize and topped up on a timer. The
 capture-time order (decision 24) is fetched on a worker; the list shows
 filename order first and reshuffles once the keys land, preserving the
 current image and selection by path. Items whose sidecar differs from default
-edits get a small corner dot.
+edits get a small corner dot, and every loaded thumbnail carries a star
+badge top-right: filled gold when the photo is a favorite, a translucent
+white outline when not. Clicking a badge toggles that photo's favorite
+without moving the selection; ``favorite_clicked`` carries the path.
 """
 
 from __future__ import annotations
 
 from collections import OrderedDict
+import math
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +27,8 @@ from PySide6.QtCore import (
     QEvent,
     QObject,
     QPoint,
+    QPointF,
+    QRect,
     QRunnable,
     QSize,
     QSettings,
@@ -31,11 +37,12 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QPen
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QListView
 
 from . import exporter
 from .sidecar import load as load_sidecar
+from .sidecar import load_full
 from .sorting import natural_key
 
 THUMB_PX = 128
@@ -46,8 +53,38 @@ _MARGIN_SCREENS = 2  # rows of margin beyond the visible span
 REFILL_DEBOUNCE_MS = 150
 TOPUP_MS = 250
 _MARKER_COLOR = QColor(255, 140, 0)
+_STAR_FILLED = QColor(0xFF, 0xC2, 0x4B)
+_STAR_HAIRLINE = QColor(0, 0, 0, 160)
+_STAR_OUTLINE = QColor(255, 255, 255, 190)
+_BADGE_PX = 16
+_BADGE_INSET = 2
 _JPEG_SUFFIXES = {".jpg", ".jpeg"}
 SORT_BY_FILENAME_KEY = "ui/sort_by_filename"
+
+
+def _draw_star_badge(painter: QPainter, width: int, height: int, favorite: bool) -> None:
+    """Star badge in the top-right of a thumbnail (plan D15).
+
+    Filled gold with a dark hairline when favorite; a translucent white
+    outline when not. The box is fixed-pixel so the hit region stays the
+    same size at any thumbnail size (assumption A4).
+    """
+    cx = width - _BADGE_INSET - _BADGE_PX / 2
+    cy = _BADGE_INSET + _BADGE_PX / 2
+    r_out = _BADGE_PX / 2 - 1
+    r_in = r_out * 0.42
+    pts = []
+    for i in range(10):
+        r = r_out if i % 2 == 0 else r_in
+        angle = math.radians(-90 + i * 36)
+        pts.append(QPointF(cx + r * math.cos(angle), cy + r * math.sin(angle)))
+    if favorite:
+        painter.setBrush(_STAR_FILLED)
+        painter.setPen(QPen(_STAR_HAIRLINE, 1))
+    else:
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(_STAR_OUTLINE, 1))
+    painter.drawPolygon(pts)
 
 
 def sort_by_filename_enabled() -> bool:
@@ -130,6 +167,7 @@ class _KeyJob(QRunnable):
 class ImageList(QListWidget):
     thumb_ready = Signal(str)  # a thumbnail arrived or failed
     status = Signal(str)
+    favorite_clicked = Signal(str)  # a thumbnail's star badge was clicked
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -146,6 +184,7 @@ class ImageList(QListWidget):
         self._signals.keys.connect(self._on_keys)
         self._cache: OrderedDict[str, QImage] = OrderedDict()
         self._edited: set[str] = set()
+        self._favorite: set[str] = set()
         self._dir: Path | None = None
         self._by_path: dict[str, QListWidgetItem] = {}
         self._pending: set[str] = set()  # queued or running thumb jobs
@@ -171,6 +210,7 @@ class ImageList(QListWidget):
         self.clear()
         self._cache.clear()
         self._edited.clear()
+        self._favorite.clear()
         self._cap_keys.clear()  # keys are per-directory; never carry over
         self._thumb_epoch.clear()
         self._dir = Path(directory)
@@ -190,9 +230,11 @@ class ImageList(QListWidget):
             item.setToolTip(str(p))
             self._by_path[str(p)] = item
             self.addItem(item)
-            edits, _warn = load_sidecar(p)
+            edits, fav, _warn = load_full(p)
             if not edits.is_default():
                 self._edited.add(str(p))
+            if fav:
+                self._favorite.add(str(p))
         self._start_key_fetch()
         self._refill_thumbs()
         return len(paths)
@@ -369,13 +411,18 @@ class ImageList(QListWidget):
 
     def _paint_item(self, item: QListWidgetItem, qimg: QImage) -> None:
         pm = QPixmap.fromImage(qimg)
-        if item.data(Qt.UserRole) in self._edited:
-            painter = QPainter(pm)
+        path_str = item.data(Qt.UserRole)
+        edited = path_str in self._edited
+        favorite = path_str in self._favorite
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        if edited:
             d = 12
             painter.setPen(Qt.NoPen)
             painter.setBrush(_MARKER_COLOR)
             painter.drawEllipse(pm.width() - d - 2, pm.height() - d - 2, d, d)
-            painter.end()
+        _draw_star_badge(painter, pm.width(), pm.height(), favorite)
+        painter.end()
         item.setIcon(QIcon(pm))
 
     def refresh_marker(self, path_str: str) -> None:
@@ -383,10 +430,15 @@ class ImageList(QListWidget):
         item = self._item_for(path_str)
         if item is None:
             return
-        if self._is_edited(path_str):
+        edits, fav, _warn = load_full(path_str)
+        if not edits.is_default():
             self._edited.add(path_str)
         else:
             self._edited.discard(path_str)
+        if fav:
+            self._favorite.add(path_str)
+        else:
+            self._favorite.discard(path_str)
         qimg = self._cache.get(path_str)
         if qimg is None:
             # LRU-evicted: re-queue so the marker is composed on arrival
@@ -395,9 +447,30 @@ class ImageList(QListWidget):
             return
         self._paint_item(item, qimg)
 
-    def _is_edited(self, path_str: str) -> bool:
-        edits, _ = load_sidecar(path_str)
-        return not edits.is_default()
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        path_str = self._badge_hit(event.position())
+        if path_str is not None:
+            self.favorite_clicked.emit(path_str)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def _badge_hit(self, pos) -> str | None:
+        """The favorite badge rect of an item, or None (plan D2/D4)."""
+        point = QPoint(int(pos.x()), int(pos.y()))
+        item = self.itemAt(point)
+        if item is None:
+            return None
+        rect = self.visualItemRect(item)
+        badge = QRect(
+            rect.right() - _BADGE_INSET - _BADGE_PX,
+            rect.top() + _BADGE_INSET,
+            _BADGE_PX,
+            _BADGE_PX,
+        )
+        if badge.contains(point):
+            return item.data(Qt.UserRole)
+        return None
 
     # -- queries ----------------------------------------------------------------
     def all_paths(self) -> list[str]:

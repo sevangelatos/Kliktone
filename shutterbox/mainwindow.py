@@ -66,6 +66,7 @@ from .pipeline import (
 )
 from .preview import Preview
 from .sidecar import load as load_sidecar
+from .sidecar import load_full
 from .sidecar import save as save_sidecar
 from .sidecar import sidecar_path
 from .trash import TrashError, trash_paths
@@ -134,6 +135,7 @@ class MainWindow(QMainWindow):
         self.resize(1200, 800)
 
         self._path: str | None = None
+        self._favorite = False  # current image's star, mirrored in the toolbar
         self._scan_dir: Path | None = None
         self._edits = Edits()
         self._stacks: dict[str, UndoStack] = {}
@@ -346,6 +348,11 @@ class MainWindow(QMainWindow):
         self._act_sat_plus.setShortcut("Shift+'")
         self._add_readout(self._act_sat_minus, self._lbl_sat, self._act_sat_plus)
 
+        # the star is toolbar-only (the menu tree carries no favorite entry)
+        self._act_favorite = self._action("star", "Favorite (S)", self._toggle_favorite)
+        self._act_favorite.setShortcut("S")
+        tb.addAction(self._act_favorite)
+
         self._act_delete = self._action(
             "trash", "Delete to trash (Del)", self._delete_selected
         )
@@ -484,6 +491,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self._export_cancel)
 
         self._list.itemSelectionChanged.connect(self._selection_changed)
+        self._list.favorite_clicked.connect(self._list_favorite_clicked)
         self._list.setContextMenuPolicy(Qt.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._list_context_menu)
         self._preview.zoom_changed.connect(self._on_zoom_changed)
@@ -574,6 +582,40 @@ class MainWindow(QMainWindow):
         if new == e:
             return  # nothing to reset: no undo entry, no write
         self._commit(new)
+
+    # -- favorites (plan D1/D2) ---------------------------------------------------
+    def _toggle_favorite(self) -> None:
+        if self._path is None:
+            return
+        self._set_favorite(self._path, not self._favorite)
+
+    def _list_favorite_clicked(self, path_str: str) -> None:
+        """Badge click: toggle that photo's star, never the selection."""
+        self._set_favorite(path_str, not load_full(path_str)[1])
+
+    def _set_favorite(self, path_str: str, favorite: bool) -> None:
+        """Write the favorite flag; edits, undo and the preview are untouched."""
+        if path_str == self._path:
+            edits = self._edits
+        else:
+            edits, _fav, _warn = load_full(path_str)
+        try:
+            save_sidecar(path_str, edits, favorite)
+        except OSError as exc:
+            # e.g. the folder disappeared underneath the app
+            self.statusBar().showMessage(
+                f"could not write sidecar for {Path(path_str).name}: {exc}", 8000
+            )
+            return
+        self._list.refresh_marker(path_str)
+        if path_str == self._path:
+            self._favorite = favorite
+            self._update_favorite_action()
+
+    def _update_favorite_action(self) -> None:
+        self._act_favorite.setIcon(
+            icon("star-filled") if self._favorite else icon("star")
+        )
 
     # -- toolbar handlers ------------------------------------------------------------
     def _on_open_folder(self) -> None:
@@ -669,7 +711,9 @@ class MainWindow(QMainWindow):
     def open_image(self, path: str) -> None:
         self._compare_stop()
         self._path = path
-        edits, warn = load_sidecar(path)
+        edits, fav, warn = load_full(path)
+        self._favorite = fav
+        self._update_favorite_action()
         if warn:
             self.statusBar().showMessage(warn, 8000)
         stack = self._stacks.get(path)
@@ -784,7 +828,7 @@ class MainWindow(QMainWindow):
         if self._path is None:
             return
         try:
-            save_sidecar(self._path, self._edits)
+            save_sidecar(self._path, self._edits, self._favorite)
         except OSError as exc:
             # e.g. the folder disappeared underneath the app; the edit still
             # applies in-session, but the user must hear about the write.
@@ -820,14 +864,14 @@ class MainWindow(QMainWindow):
         failed = 0
         for target in targets:
             stack = self._stacks.get(target)
+            edits_t, fav_t, _warn = load_full(target)
             if stack is None:
-                edits_t, _warn = load_sidecar(target)
                 stack = UndoStack()
                 stack.seed(edits_t)
                 self._stacks[target] = stack
             stack.push(edits)
             try:
-                save_sidecar(target, stack.current)
+                save_sidecar(target, stack.current, fav_t)
             except OSError:
                 failed += 1
             self._list.refresh_marker(target)

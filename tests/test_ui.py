@@ -385,6 +385,7 @@ EXPECTED_SHORTCUTS = {
     "_act_s_plus": ["Alt+Up"],
     "_act_sat_minus": ["Shift+;"],
     "_act_sat_plus": ["Shift+'"],
+    "_act_favorite": ["S"],
     "_act_sort": ["Ctrl+Shift+S"],
     "_act_histo": ["Ctrl+H"],
     "_act_collapse": ["Ctrl+B"],
@@ -393,7 +394,7 @@ EXPECTED_SHORTCUTS = {
 }
 NO_SHORTCUT = {"_act_about", "_act_reveal"}
 # the approved menu tree carries no picker entry; it is toolbar-only
-TOOLBAR_ONLY = {"_act_picker"}
+TOOLBAR_ONLY = {"_act_picker", "_act_favorite"}
 
 
 def _menu_actions(win) -> set:
@@ -618,6 +619,92 @@ def test_histogram_overlay_pins_bottom_right(qapp, tmp_path):
     win._act_histo.setChecked(False)
     QApplication.processEvents()
     assert on_zoom != corner()
+
+
+def test_sidecar_favorite_round_trip(tmp_path):
+    from shutterbox.sidecar import load as load_edits_only
+    from shutterbox.sidecar import load_full, save as save_sc
+
+    p = tmp_path / "a.jpg"
+    save_sc(p, DEFAULT_EDITS)
+    raw = json.loads(sidecar_path(p).read_text())
+    assert "favorite" not in raw, "false favorite stays out of the payload"
+    assert load_full(p)[1] is False
+    save_sc(p, DEFAULT_EDITS, True)
+    assert load_full(p)[1] is True
+    raw = json.loads(sidecar_path(p).read_text())
+    del raw["favorite"]  # simulate a sidecar written before the key existed
+    sidecar_path(p).write_text(json.dumps(raw))
+    assert load_full(p)[1] is False
+    edits, warn = load_edits_only(p)
+    assert warn is None and edits == DEFAULT_EDITS
+
+
+def test_favorite_shortcut_writes_sidecar_and_swaps_icon(qapp, tmp_path):
+    from shutterbox import icons as icons_mod
+
+    win = _window3(qapp, tmp_path)
+    path = win._path
+    assert not sidecar_path(path).exists()
+    win._act_favorite.trigger()
+    raw = json.loads(sidecar_path(path).read_text())
+    assert raw["favorite"] is True
+    assert raw["exposure_ev"] == 0.0, "favoriting must not touch the edits"
+    assert (
+        win._act_favorite.icon().cacheKey()
+        == icons_mod.icon("star-filled").cacheKey()
+    )
+    win._act_favorite.trigger()
+    assert "favorite" not in json.loads(sidecar_path(path).read_text())
+    assert win._act_favorite.icon().cacheKey() == icons_mod.icon("star").cacheKey()
+
+
+def test_favorite_survives_edit_commit_and_reset(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._act_favorite.trigger()
+    win._act_ev_plus.trigger()
+    raw = json.loads(sidecar_path(win._path).read_text())
+    assert raw["favorite"] is True and raw["exposure_ev"] != 0.0
+    win._act_reset.trigger()
+    raw = json.loads(sidecar_path(win._path).read_text())
+    assert raw["favorite"] is True, "reset edits keeps the favorite"
+
+
+def _gold_pixel_count(img) -> int:
+    n = 0
+    for y in range(img.height()):
+        for x in range(img.width()):
+            c = QColor(img.pixel(x, y))
+            if (
+                abs(c.red() - 255) <= 8
+                and abs(c.green() - 194) <= 8
+                and abs(c.blue() - 75) <= 8
+            ):
+                n += 1
+    return n
+
+
+def test_favorite_badge_pixels_and_click(qapp, tmp_path):
+    from PySide6.QtGui import QMouseEvent
+
+    win = _window3(qapp, tmp_path)
+    item_b = win._list._by_path[str(tmp_path / "b.jpg")]
+
+    def gold_count():
+        pm = item_b.icon().pixmap(QSize(200, 100))
+        return _gold_pixel_count(pm.toImage().convertToFormat(QImage.Format_RGB32))
+
+    assert gold_count() == 0, "unfavorite badge carries no gold"
+    rect = win._list.visualItemRect(item_b)
+    pos = QPointF(rect.right() - 2 - 8, rect.top() + 2 + 8)
+    event = QMouseEvent(
+        QEvent.MouseButtonPress, pos, pos, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier
+    )
+    win._list.mousePressEvent(event)
+    raw = json.loads(sidecar_path(tmp_path / "b.jpg").read_text())
+    assert raw["favorite"] is True
+    assert win._path == str(tmp_path / "a.jpg"), "badge click must not move selection"
+    assert gold_count() > 0, "badge not recomposed after the favorite flip"
 
 
 def test_sort_setting_parses_ini_strings(qapp):
