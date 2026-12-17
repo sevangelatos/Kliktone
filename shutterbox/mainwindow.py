@@ -16,6 +16,7 @@ with edits on a worker thread and carries metadata via exiftool (Probe 2).
 from __future__ import annotations
 
 import dataclasses
+import os
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +75,43 @@ class _ExportSignals(QObject):
     exported = Signal(object, object)  # Path | None, error str | None
 
 
+class _ExportBatchSignals(QObject):
+    file_done = Signal(int, object, object)  # dispatch index, src, out path
+    file_failed = Signal(int, object, object)  # dispatch index, src, error str
+
+
+class _ExportFileJob(QRunnable):
+    """Export one file on the dedicated pool (decision 17).
+
+    One job per file so up to maxThreadCount run concurrently; per-file
+    failures are reported through ``file_failed`` and the batch continues.
+    The dispatch index keeps results in selection order regardless of the
+    order files finish.
+    """
+
+    def __init__(self, src: str, index: int, opts: dict, signals: _ExportBatchSignals) -> None:
+        super().__init__()
+        self._src = src
+        self._index = index
+        self._opts = opts
+        self._signals = signals
+
+    def run(self) -> None:
+        try:
+            out = exporter.export(
+                self._src,
+                dst_dir=self._opts["dst_dir"],
+                fmt=self._opts["fmt"],
+                quality=self._opts["quality"],
+                downscale_on=self._opts["downscale"],
+                cap=self._opts["cap"],
+            )
+        except Exception as exc:  # ExportError and anything else
+            self._signals.file_failed.emit(self._index, self._src, str(exc))
+            return
+        self._signals.file_done.emit(self._index, self._src, str(out))
+
+
 class _ExportJob(QRunnable):
     def __init__(self, src: str, opts: dict, signals) -> None:
         super().__init__()
@@ -115,6 +153,11 @@ class MainWindow(QMainWindow):
         self._trash_root: Path | None = None  # tests override
         self._export_running = False
         self._export_signals = None
+        self._export_batch_signals = None
+        self._export_progress = (0, 0)
+        self._export_progress_history = []
+        self._export_agg = {"targets": [], "results": [], "dispatched": [], "inflight": 0, "next": 0, "total": 0}
+        self._export_opts: dict = {}
 
         self._build_ui()
         self._refresh_edit_ui()
@@ -122,6 +165,9 @@ class MainWindow(QMainWindow):
     # -- construction ------------------------------------------------------------
     def _build_ui(self) -> None:
         self._icon_actions: list[tuple[QAction, str]] = []
+        # decision 17: export-selected runs on its own pool, capped at 8
+        self._export_pool = QThreadPool(self)
+        self._export_pool.setMaxThreadCount(8)
         central = QFrame(self)
         row = QHBoxLayout(central)
         row.setContentsMargins(0, 0, 0, 0)
@@ -168,6 +214,11 @@ class MainWindow(QMainWindow):
         )
         self._act_export.setShortcut("Ctrl+E")
         tb.addAction(self._act_export)
+        self._act_export_sel = self._action(
+            "file-download", "Export selected… (Ctrl+Shift+E)", self._export_selected
+        )
+        self._act_export_sel.setShortcut("Ctrl+Shift+E")
+        tb.addAction(self._act_export_sel)
         tb.addSeparator()
 
         self._act_undo = self._action("arrow-back-up", "Undo (Ctrl+Z)", self.undo)
@@ -302,6 +353,10 @@ class MainWindow(QMainWindow):
         self._act_next.setShortcut("Right")
         self._act_next.triggered.connect(lambda: self._nav(1))
 
+        self._act_apply_sel = QAction("Apply edits to selected… (Ctrl+Shift+V)", self)
+        self._act_apply_sel.setShortcut("Ctrl+Shift+V")
+        self._act_apply_sel.triggered.connect(self._apply_to_selected)
+
         self._act_sort = QAction("Sort by filename", self)
         self._act_sort.setCheckable(True)
         self._act_sort.setShortcut("Ctrl+Shift+S")
@@ -317,13 +372,15 @@ class MainWindow(QMainWindow):
 
         menubar = self.menuBar()
         m_file = menubar.addMenu("&File")
-        m_file.addActions([self._act_open, self._act_export])
+        m_file.addActions([self._act_open, self._act_export, self._act_export_sel])
         m_file.addSeparator()
         m_file.addAction(self._act_quit)
         m_edit = menubar.addMenu("&Edit")
         m_edit.addActions([self._act_undo, self._act_redo])
         m_edit.addSeparator()
-        m_edit.addActions([self._act_reset, self._act_copy, self._act_paste])
+        m_edit.addActions(
+            [self._act_reset, self._act_copy, self._act_paste, self._act_apply_sel]
+        )
         m_edit.addSeparator()
         m_edit.addActions([self._act_rot_left, self._act_rot_right])
         m_edit.addSeparator()
@@ -474,6 +531,9 @@ class MainWindow(QMainWindow):
         act_paste = menu.addAction(icon("clipboard"), "Paste edits")
         act_paste.setEnabled(self._copied is not None and bool(targets))
         act_paste.triggered.connect(self._paste_edits)
+        act_apply = menu.addAction("Apply edits to selected…")
+        act_apply.setEnabled(self._path is not None)
+        act_apply.triggered.connect(self._apply_to_selected)
         menu.exec(self._list.viewport().mapToGlobal(pos))
 
     # -- image lifecycle ---------------------------------------------------------------
@@ -615,8 +675,68 @@ class MainWindow(QMainWindow):
         self._persist()
         self._refresh_edit_ui()
 
+    def _apply_edits_to_targets(self, targets: list[str], edits: Edits) -> int:
+        """Push ``edits`` onto each target's stack and write its sidecar.
+
+        One undo entry and one sidecar write per target; per-target failures
+        are counted and the loop continues (paste-style counting). Returns
+        the number of targets written.
+        """
+        failed = 0
+        for target in targets:
+            stack = self._stacks.get(target)
+            if stack is None:
+                edits_t, _warn = load_sidecar(target)
+                stack = UndoStack()
+                stack.seed(edits_t)
+                self._stacks[target] = stack
+            stack.push(edits)
+            try:
+                save_sidecar(target, stack.current)
+            except OSError:
+                failed += 1
+            self._list.refresh_marker(target)
+            if target == self._path:
+                self._edits = stack.current
+                self._preview.set_edits(self._edits)
+        if self._path in targets:
+            self._refresh_edit_ui()
+        return len(targets) - failed
+
     def reset_edits(self) -> None:
-        self._commit(DEFAULT_EDITS)
+        """Reset the selection (or the current image alone) to default edits.
+
+        Batch over the selection with per-target undo and sidecar writes;
+        rotation lives in the EXIF tag and is excluded (decision 16).
+        """
+        targets = self._list.selected_paths() or ([self._path] if self._path else [])
+        if not targets:
+            return
+        ok = self._apply_edits_to_targets(targets, DEFAULT_EDITS)
+        self.statusBar().showMessage(
+            self._count_message(ok, len(targets), "reset edits on"), 6000
+        )
+
+    def _count_message(self, ok: int, total: int, verb: str) -> str:
+        msg = f"{verb} {ok} image{'' if ok == 1 else 's'}"
+        if ok < total:
+            msg += f"; {total - ok} failed"
+        return msg
+
+    def _apply_to_selected(self) -> None:
+        """Push the current image's edits onto every other selected image."""
+        if self._path is None:
+            return
+        targets = [t for t in self._list.selected_paths() if t != self._path]
+        if not targets:
+            self.statusBar().showMessage(
+                "apply to selected: select other images first", 5000
+            )
+            return
+        ok = self._apply_edits_to_targets(targets, self._edits)
+        self.statusBar().showMessage(
+            self._count_message(ok, len(targets), "applied edits to"), 6000
+        )
 
     # -- picker ----------------------------------------------------------------------------
     def _toggle_picker(self) -> None:
@@ -681,30 +801,10 @@ class MainWindow(QMainWindow):
         targets = self._list.selected_paths() or ([self._path] if self._path else [])
         if not targets:
             return
-        failed = 0
-        for target in targets:
-            stack = self._stacks.get(target)
-            if stack is None:
-                edits_t, _warn = load_sidecar(target)
-                stack = UndoStack()
-                stack.seed(edits_t)
-                self._stacks[target] = stack
-            stack.push(self._copied)
-            try:
-                save_sidecar(target, stack.current)
-            except OSError:
-                failed += 1
-            self._list.refresh_marker(target)
-            if target == self._path:
-                self._edits = stack.current
-                self._preview.set_edits(self._edits)
-        if failed:
-            self.statusBar().showMessage(
-                f"Pasted edits; could not write {failed} sidecar(s)", 8000
-            )
-        else:
-            self.statusBar().showMessage(f"Pasted edits to {len(targets)} image(s)", 6000)
-        self._refresh_edit_ui()
+        ok = self._apply_edits_to_targets(targets, self._copied)
+        self.statusBar().showMessage(
+            self._count_message(ok, len(targets), "pasted edits onto"), 6000
+        )
 
     # -- delete ---------------------------------------------------------------------------------
     def _delete_selected(self) -> None:
@@ -781,7 +881,9 @@ class MainWindow(QMainWindow):
 
     def _on_exported(self, out, err) -> None:
         self._export_running = False
-        self._act_export.setEnabled(True)
+        self._act_export.setEnabled(
+            self._path is not None and not self._export_running
+        )
         if err is not None:
             QMessageBox.critical(self, "Export failed", err)
             self.statusBar().showMessage(f"export failed: {err}", 8000)
@@ -791,6 +893,136 @@ class MainWindow(QMainWindow):
             self.open_directory(self._scan_dir)
             self.statusBar().showMessage(
                 f"Exported {Path(out).name} into the scanned folder; list refreshed", 8000
+            )
+
+    def _export_selected(self) -> None:
+        if self._export_running:
+            return
+        targets = self._list.selected_paths()
+        if not targets:
+            self.statusBar().showMessage("export selected: nothing selected", 5000)
+            return
+        dlg = ExportDialog(targets[0], self)
+        dlg.setWindowTitle(
+            f"Export {len(targets)} image{'s' if len(targets) != 1 else ''}…"
+        )
+        if dlg.exec() != QDialog.Accepted:
+            return
+        opts = dlg.values()
+        dlg.remember_destination()
+        self._start_export_selected(targets, opts)
+
+    def _export_precheck(self, dst: Path) -> str | None:
+        """Pre-write checks for a batch export; None when all pass."""
+        if not exporter.exiftool_available():
+            return "exiftool not found on PATH: export is unavailable"
+        try:
+            dst.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return f"cannot create destination {dst}: {exc}"
+        if not os.access(dst, os.W_OK):
+            return f"destination not writable: {dst}"
+        return None
+
+    def _start_export_selected(self, targets: list[str], opts: dict) -> None:
+        problem = self._export_precheck(Path(opts["dst_dir"]))
+        if problem is not None:
+            QMessageBox.critical(self, "Export failed", problem)
+            self.statusBar().showMessage(problem, 8000)
+            return
+        self._export_running = True
+        self._act_export.setEnabled(False)
+        self._act_export_sel.setEnabled(False)
+        self._export_batch_signals = _ExportBatchSignals()
+        self._export_batch_signals.file_done.connect(self._on_export_file_done)
+        self._export_batch_signals.file_failed.connect(self._on_export_file_failed)
+        self._export_opts = opts
+        self._export_progress_history = [(0, len(targets))]
+        self._export_agg = {
+            "targets": list(targets),
+            "results": [None] * len(targets),
+            "dispatched": [],
+            "inflight": 0,
+            "next": 0,
+            "total": len(targets),
+        }
+        self._dispatch_exports()
+
+    def _dispatch_exports(self) -> None:
+        """Dispatch undispatched files in list order while a slot is free.
+
+        The dispatch window keeps concurrency at or below the pool cap and
+        makes the iteration order exactly the active list selection order.
+        """
+        agg = self._export_agg
+        cap = self._export_pool.maxThreadCount()
+        while agg["inflight"] < cap and agg["next"] < agg["total"]:
+            i = agg["next"]
+            agg["next"] += 1
+            agg["inflight"] += 1
+            agg["dispatched"].append(agg["targets"][i])
+            self._export_pool.start(
+                _ExportFileJob(
+                    agg["targets"][i], i, self._export_opts, self._export_batch_signals
+                )
+            )
+
+    def _on_export_file_done(self, index, src, out) -> None:
+        self._export_agg["results"][index] = ("ok", str(out))
+        self._export_tick()
+
+    def _on_export_file_failed(self, index, src, err) -> None:
+        self._export_agg["results"][index] = ("fail", (Path(src).name, str(err)))
+        self._export_tick()
+
+    def _export_tick(self) -> None:
+        agg = self._export_agg
+        agg["inflight"] -= 1
+        done = sum(1 for r in agg["results"] if r is not None)
+        self._on_export_progress(done, agg["total"])
+        if done < agg["total"]:
+            self._dispatch_exports()
+            return
+        results = agg["results"]
+        self._on_batch_finished(
+            {
+                "ok": [r[1] for r in results if r[0] == "ok"],
+                "failures": [r[1] for r in results if r[0] == "fail"],
+            }
+        )
+
+    def _on_export_progress(self, done: int, total: int) -> None:
+        self._export_progress = (done, total)
+        self._export_progress_history.append((done, total))
+        self.statusBar().showMessage(f"Exporting {done}/{total}", 5000)
+
+    def _on_batch_finished(self, report: dict) -> None:
+        self._export_running = False
+        self._export_batch_signals = None
+        self._refresh_edit_ui()
+        self._export_summary(report)
+        ok = report["ok"]
+        if self._scan_dir is not None and any(
+            Path(p).parent == self._scan_dir for p in ok
+        ):
+            self.open_directory(self._scan_dir)
+            self.statusBar().showMessage(
+                "exports landed in the scanned folder; list refreshed", 8000
+            )
+
+    def _export_summary(self, report: dict) -> None:
+        ok, failures = report["ok"], report["failures"]
+        total = len(ok) + len(failures)
+        if failures:
+            name, err = failures[0]
+            QMessageBox.information(
+                self,
+                "Export summary",
+                f"Exported {len(ok)} of {total} images.\nFirst error: {name}: {err}",
+            )
+        else:
+            QMessageBox.information(
+                self, "Export summary", f"Exported {len(ok)} images."
             )
 
     # -- UI state -------------------------------------------------------------------------------
@@ -817,6 +1049,9 @@ class MainWindow(QMainWindow):
         ):
             act.setEnabled(has_img)
         self._act_export.setEnabled(has_img and not self._export_running)
+        self._act_export_sel.setEnabled(
+            bool(self._list.selected_paths()) and not self._export_running
+        )
         self._act_undo.setEnabled(stack is not None and stack.can_undo)
         self._act_redo.setEnabled(stack is not None and stack.can_redo)
         self._act_reset.setEnabled(has_img and not self._edits.is_default())

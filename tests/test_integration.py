@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -12,12 +13,13 @@ import numpy as np
 import pytest
 from PIL import Image
 from PySide6.QtWidgets import QApplication, QDialog
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 
 from shutterbox import exporter
 from shutterbox.exportdialog import ExportDialog
 from shutterbox.mainwindow import MainWindow
 from shutterbox.pipeline import (
+    DEFAULT_EDITS,
     Edits,
     K_DEFAULT,
     _SRGB_LUMA,
@@ -326,7 +328,7 @@ def test_paste_after_copy_of_deleted_image(qapp):
     win._act_paste.trigger()
     edits, _ = load_sidecar(d / "b.jpg")
     assert edits.exposure_ev == pytest.approx(1.0 / 3.0)
-    assert "Pasted edits to 1 image(s)" in win.statusBar().currentMessage()
+    assert "pasted edits onto 1 image" in win.statusBar().currentMessage()
 
 
 def test_vanished_dir_edit_reports_status(qapp):
@@ -394,3 +396,277 @@ def test_export_into_scan_dir_refreshes_list(qapp):
     # source and sidecar unchanged
     edits, _ = load_sidecar(d / "a.jpg")
     assert edits == Edits()
+
+
+# -- stage 4: batch edits and export selected --------------------------------------
+def _opts(dst) -> dict:
+    return {
+        "dst_dir": str(dst),
+        "fmt": "JPEG",
+        "quality": 90,
+        "downscale": False,
+        "cap": None,
+    }
+
+
+def _capture_summaries(win) -> list:
+    captured: list = []
+    win._export_summary = lambda report: captured.append(report)
+    return captured
+
+
+def test_apply_to_selected_skips_current_and_undo_per_target(qapp):
+    win, d = _window_with(
+        qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None), "c.jpg": (80, 60, None)}
+    )
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None)
+    win._act_ev_plus.trigger()
+    _wait(lambda: load_sidecar(d / "a.jpg")[0].exposure_ev > 0)
+    for row in (1, 2):  # keep row 0 selected: selection includes the current image
+        win._list.item(row).setSelected(True)
+    win._act_apply_sel.trigger()
+    QApplication.processEvents()
+    pushed = load_sidecar(d / "a.jpg")[0]
+    assert load_sidecar(d / "b.jpg")[0] == pushed
+    assert load_sidecar(d / "c.jpg")[0] == pushed
+    # the current image is skipped: apply adds no undo entry on its stack
+    # (seed + the ev_plus push only)
+    assert len(win._stacks[str(d / "a.jpg")]._items) == 2
+    assert win._stacks[str(d / "b.jpg")].can_undo
+    assert win._stacks[str(d / "c.jpg")].can_undo
+
+
+def test_batch_reset_clears_selection_with_per_target_undo(qapp):
+    win, d = _window_with(
+        qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None), "c.jpg": (80, 60, None)}
+    )
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None)
+    win._act_ev_plus.trigger()
+    win._act_ev_plus.trigger()
+    _wait(lambda: load_sidecar(d / "a.jpg")[0].exposure_ev > 0)
+    for row in (1, 2):  # keep row 0 selected: selection includes the current image
+        win._list.item(row).setSelected(True)
+    win._act_reset.trigger()
+    QApplication.processEvents()
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        assert load_sidecar(d / name)[0] == DEFAULT_EDITS
+    # one undo entry per target: every stack can step back
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        assert win._stacks[str(d / name)].can_undo
+
+
+def test_export_selected_three_files_with_metadata(qapp, tmp_path):
+    win, d = _window_with(
+        qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None), "c.jpg": (80, 60, None)}
+    )
+    summaries = _capture_summaries(win)
+    dst = tmp_path / "out"
+    win._start_export_selected([str(d / n) for n in ("a.jpg", "b.jpg", "c.jpg")], _opts(dst))
+    assert _wait(lambda: len(list(dst.glob("*.jpg"))) == 3)
+    assert _wait(lambda: not win._export_running)
+    assert summaries and summaries[0]["failures"] == []
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        out = dst / name
+        assert out.exists()
+        with Image.open(out) as im:
+            assert im.size == (80, 60)
+            assert im.getexif().get(274) in (None, 1)
+
+
+def test_export_selected_corrupt_file_summarised(qapp, tmp_path):
+    win, d = _window_with(qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None)})
+    bad = d / "bad.jpg"
+    bad.write_bytes(b"not a jpeg at all")
+    summaries = _capture_summaries(win)
+    dst = tmp_path / "out"
+    win._start_export_selected(
+        [str(d / n) for n in ("a.jpg", "bad.jpg", "b.jpg")], _opts(dst)
+    )
+    assert _wait(lambda: not win._export_running)
+    report = summaries[0]
+    assert len(report["ok"]) == 2
+    assert len(report["failures"]) == 1
+    assert report["failures"][0][0] == "bad.jpg"
+
+
+def test_export_selected_concurrency_never_exceeds_eight(qapp, tmp_path, monkeypatch):
+    import threading
+
+    files = {f"{i}.jpg": (40, 30, None) for i in range(12)}
+    win, d = _window_with(qapp, files)
+    summaries = _capture_summaries(win)
+    dst = tmp_path / "out"
+    lock = threading.Lock()
+    state = {"active": 0, "max": 0}
+
+    def fake_export(src, **opts):
+        with lock:
+            state["active"] += 1
+            state["max"] = max(state["max"], state["active"])
+        try:
+            time.sleep(0.05)
+            return Path(opts["dst_dir"]) / Path(src).name
+        finally:
+            with lock:
+                state["active"] -= 1
+
+    monkeypatch.setattr(exporter, "export", fake_export)
+    win._start_export_selected([str(d / n) for n in sorted(files)], _opts(dst))
+    assert _wait(lambda: win._export_progress == (12, 12))
+    assert _wait(lambda: not win._export_running)
+    assert state["max"] <= 8
+    assert state["max"] > 1  # the pool really runs concurrently
+    assert summaries[0]["failures"] == []
+
+
+def test_export_actions_disabled_during_job(qapp, tmp_path, monkeypatch):
+    import threading
+
+    win, d = _window_with(qapp, {"a.jpg": (40, 30, None), "b.jpg": (40, 30, None)})
+    summaries = _capture_summaries(win)
+    dst = tmp_path / "out"
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocking_export(src, **opts):
+        started.set()
+        release.wait(10)
+        return Path(opts["dst_dir"]) / Path(src).name
+
+    monkeypatch.setattr(exporter, "export", blocking_export)
+    win._start_export_selected([str(d / "a.jpg"), str(d / "b.jpg")], _opts(dst))
+    assert started.wait(10)
+    QApplication.processEvents()
+    assert not win._act_export.isEnabled()
+    assert not win._act_export_sel.isEnabled()
+    release.set()
+    assert _wait(lambda: not win._export_running)
+    QApplication.processEvents()
+    assert win._act_export.isEnabled()
+    assert win._act_export_sel.isEnabled()
+
+
+def test_export_selected_iterates_list_order_with_progress(qapp, tmp_path, monkeypatch):
+    files = {f"{i}.jpg": (40, 30, None) for i in range(4)}
+    win, d = _window_with(qapp, files)
+    summaries = _capture_summaries(win)
+    order: list = []
+    lock = __import__("threading").Lock()
+
+    def recording_export(src, **opts):
+        with lock:
+            order.append(Path(src).name)
+        return Path(opts["dst_dir"]) / Path(src).name
+
+    monkeypatch.setattr(exporter, "export", recording_export)
+    win._list.clearSelection()
+    for row in (2, 0, 3, 1):
+        win._list.item(row).setSelected(True)
+    QApplication.processEvents()
+    targets = win._list.selected_paths()
+    dst = tmp_path / "out"
+    win._start_export_selected(targets, _opts(dst))
+    assert _wait(lambda: win._export_progress == (4, 4))
+    assert _wait(lambda: not win._export_running)
+    # iteration follows the active list selection order
+    assert win._export_agg["dispatched"] == targets
+    assert sorted(order) == sorted(Path(t).name for t in targets)
+    # the progress counter steps through the iteration: 0,1,2,3,4 each once
+    assert sorted(done for done, _ in win._export_progress_history) == list(range(5))
+
+
+def test_export_into_scanned_folder_refreshes_and_keeps_current(qapp):
+    win, d = _window_with(qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None)})
+    summaries = _capture_summaries(win)
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None and win._path.endswith("a.jpg"))
+    win._start_export_selected([str(d / "a.jpg")], _opts(d))
+    assert _wait(lambda: not win._export_running)
+    QApplication.processEvents()
+    assert win._list.count() == 3  # the export landed inside the scanned folder
+    assert win._path is not None and win._path.endswith("a.jpg")
+    cur = win._list.currentItem()
+    assert cur is not None and cur.data(Qt.UserRole) == str(d / "a.jpg")
+
+
+REAL_LIB = Path("/home/spiros/tmp/Catalonia")
+
+
+@pytest.mark.skipif(
+    not (REAL_LIB / "DSC_9779.JPG").exists(), reason="real library not present"
+)
+def test_export_live_three_files_metadata_and_orientation_baked(qapp, tmp_path):
+    srcs = sorted(REAL_LIB.glob("DSC_*.JPG"))[:3]
+    assert len(srcs) == 3
+    d = tmp_path / "lib"
+    d.mkdir()
+    for s in srcs:
+        shutil.copy(s, d / s.name)
+    win = MainWindow()
+    win.show()
+    win.open_directory(d)
+    win._list.wait_for_thumbs(60000)
+    summaries = _capture_summaries(win)
+    win._list.clearSelection()
+    for row in range(win._list.count()):
+        win._list.item(row).setSelected(True)
+    QApplication.processEvents()
+    targets = win._list.selected_paths()
+    dst = tmp_path / "out"
+    win._start_export_selected(targets, _opts(dst))
+    assert _wait(lambda: win._export_progress == (3, 3))
+    assert _wait(lambda: not win._export_running)
+    assert summaries[0]["failures"] == []
+    for s in srcs:
+        out = dst / f"{s.stem}.jpg"
+        assert out.exists()
+        with Image.open(s) as sim, Image.open(out) as oim:
+            src_ori = sim.getexif().get(274, 1)
+            expected = sim.size if src_ori in (None, 1) else (sim.size[1], sim.size[0])
+            assert oim.size == expected  # baked upright, never rotated tag
+            src_dt = sim.getexif().get_ifd(0x8769).get(36867)
+            assert src_dt is not None
+            assert oim.getexif().get_ifd(0x8769).get(36867) == src_dt
+            # orientation is baked to upright, never copied
+            assert oim.getexif().get(274) in (None, 1)
+            if s.name == "DSC_9779.JPG":  # source is Orientation 8
+                assert sim.getexif().get(274) == 8
+
+
+def test_export_selected_dialog_title_pluralizes(qapp, monkeypatch):
+    import shutterbox.mainwindow as mw
+
+    win, d = _window_with(qapp, {"a.jpg": (40, 30, None), "b.jpg": (40, 30, None)})
+    made: list = []
+
+    class FakeDlg:
+        def __init__(self, src, parent=None):
+            made.append(self)
+            self._title = None
+
+        def setWindowTitle(self, title):
+            self._title = title
+
+        def exec(self):
+            return mw.QDialog.Rejected
+
+        def values(self):
+            return {}
+
+        def remember_destination(self):
+            pass
+
+    monkeypatch.setattr(mw, "ExportDialog", FakeDlg)
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None)
+    win._list.item(1).setSelected(True)
+    QApplication.processEvents()
+    win._export_selected()
+    assert made and made[-1]._title == "Export 2 images…"
+    win._list.clearSelection()
+    win._list.select_row(0)
+    QApplication.processEvents()
+    win._export_selected()
+    assert made[-1]._title == "Export 1 image…"
