@@ -96,12 +96,20 @@ with the toolbar, so every path below has exactly one implementation.
    toggle, collapse / expand the list (`Ctrl+B`), and the RGB histogram
    overlay (`Ctrl+H`): per-channel outlines on a translucent panel pinned
    to the bottom-right of the view, off by default.
+   **Highlight protection** (`Ctrl+W`, toolbar button and View menu item,
+   checkable, per image) reshapes only the highlights of an exposure:
+   below the knee (0.75 in linear light) the multiply is unchanged, above
+   it a +EV compresses the slope instead of flat-clipping and a −EV
+   decompresses the highlights, with both curve endpoints pinned at black
+   and white. It is an edit like any other: undoable, sidecar-persisted,
+   and cleared by Reset.
 6. **Help → About** — build and attribution notice.
 
 Toolbar, left to right: collapse list, open folder, export, export
 selected, undo, redo, reset, copy, paste, exposure cluster, temperature
 cluster, tint cluster, picker + auto white balance, contrast cluster,
-shadows cluster, saturation cluster, favorite star; zoom cluster at the
+shadows cluster, saturation cluster, favorite star, favorites filter,
+highlight protection; zoom cluster at the
 right end.
 Every cluster boundary is a separator. Inside each adjustment cluster the
 two step buttons sit adjacent with the signed numeric readout in a
@@ -168,6 +176,7 @@ the line.
 | `Ctrl+Shift+S` | sort by filename |
 | `Ctrl+B` | collapse / expand the list |
 | `Ctrl+H` | toggle the RGB histogram overlay |
+| `Ctrl+W` | toggle highlight protection on the current image |
 | `Space` (hold) | compare against default edits |
 | `1` / `0` / `F` (in preview) | 100% / fit zoom |
 | double-click (in preview) | toggle fit ↔ 1:1 |
@@ -198,6 +207,9 @@ the line.
   path with v2.
 - A corrupt sidecar is renamed to `<photo>.json.corrupt` once and defaults
   are used with a status-bar warning.
+- `protect_knee` is written only while highlight protection is on (0 <
+  knee < 1); its absence means off, and the identity fast path skips the
+  curve entirely.
 
 ## Preview and memory
 
@@ -272,11 +284,11 @@ license): 20 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
 rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour), the
 export tray glyph (`export`), the reset-edits glyph (`refresh`, a clock ring
 with a counter-clockwise arrow), the favorite star pair (`star`,
-`star-filled`), the favorites-filter glyph (`funnel-star`) and the
-application icon (`camera-vintage`, a
-flat-colour stylised 1900s box camera, window icon and About box) are
-hand-drawn for this project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
-list.
+`star-filled`), the favorites-filter glyph (`funnel-star`), the
+highlight-protection curve (`highlight`) and the application icon
+(`camera-vintage`, a flat-colour stylised 1900s box camera, window icon
+and About box) are hand-drawn for this project. See
+`shutterbox/icons/ATTRIBUTION` for the full notice and file list.
 
 ## Known limitations
 

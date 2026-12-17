@@ -100,6 +100,7 @@ class Edits:
     contrast: int = 0
     shadows: int = 0
     saturation: int = 0
+    protect_knee: float | None = None  # highlight protection knee (plan D12)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "exposure_ev", _snap_ev(self.exposure_ev))
@@ -119,15 +120,23 @@ class Edits:
         object.__setattr__(self, "contrast", _snap_strength(self.contrast))
         object.__setattr__(self, "shadows", _snap_strength(self.shadows))
         object.__setattr__(self, "saturation", _snap_strength(self.saturation))
+        if self.protect_knee is not None:
+            knee = float(self.protect_knee)
+            if not math.isfinite(knee) or not 0.0 < knee < 1.0:
+                raise ValueError("protect_knee must be in the open interval (0, 1)")
+            object.__setattr__(self, "protect_knee", knee)
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "exposure_ev": self.exposure_ev,
             "wb_gain": [self.wb_gain[0], self.wb_gain[1], self.wb_gain[2]],
             "contrast": self.contrast,
             "shadows": self.shadows,
             "saturation": self.saturation,
         }
+        if self.protect_knee is not None:
+            d["protect_knee"] = self.protect_knee  # omitted when off (plan D12)
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "Edits":
@@ -141,6 +150,11 @@ class Edits:
             contrast=int(d.get("contrast", 0)),
             shadows=int(d.get("shadows", 0)),
             saturation=int(d.get("saturation", 0)),
+            protect_knee=(
+                float(d["protect_knee"])
+                if d.get("protect_knee") is not None
+                else None
+            ),
         )
 
     # -- display-only WB pair (decision 2) ---------------------------------
@@ -192,6 +206,45 @@ class Edits:
 
 
 DEFAULT_EDITS = Edits()
+PROTECT_KNEE = 0.75  # plan A1: the highlight knee in linear light
+
+
+def protect_curve(lin: np.ndarray, g: np.ndarray, knee: float) -> np.ndarray:
+    """Highlight-only exposure reshape with pinned endpoints (plan D11/A1).
+
+    ``lin`` is (h, w, 3) linear light, ``g`` the per-channel gain. Below the
+    knee the multiply is unchanged; above it a +gain compresses the slope
+    (roll-off, no flat clip) and a -gain expands it (highlights decompress,
+    pure white stays pure white). Per channel, endpoints pinned at (0, 0)
+    and (1, 1).
+    """
+    x = np.asarray(lin, dtype=np.float32)
+    g = np.asarray(g, dtype=np.float32)
+    k = float(knee)
+    out = np.empty_like(x)
+    for c in range(3):
+        gc = float(g[c])
+        xc = x[..., c]
+        if gc > 1.0:
+            x0 = k / gc
+            below = xc <= x0
+            out[..., c] = np.where(
+                below,
+                xc * gc,
+                k + (1.0 - k) * (xc - x0) / (1.0 - x0),
+            )
+        elif gc < 1.0:
+            below = xc <= k
+            e = 1.0 / gc
+            u = (1.0 - xc) / (1.0 - k)
+            out[..., c] = np.where(
+                below,
+                xc * gc,
+                1.0 - (1.0 - k * gc) * u**e,
+            )
+        else:
+            out[..., c] = xc
+    return np.clip(out, 0.0, None).astype(np.float32)
 
 
 # --------------------------------------------------------------------------
@@ -332,12 +385,18 @@ def wb_gains(temperature_k: int, tint: int) -> np.ndarray:
 def render_linear(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
     """Apply stored WB gains and exposure in linear light; float32 linear."""
     lin = np.asarray(linear_rgb, dtype=np.float32)
-    if edits.wb_gain == IDENTITY_GAIN and edits.exposure_ev == 0.0:
+    if (
+        edits.wb_gain == IDENTITY_GAIN
+        and edits.exposure_ev == 0.0
+        and edits.protect_knee is None
+    ):
         return lin  # identity stage: no multiply (linear input is non-negative)
     g = np.asarray(edits.wb_gain, dtype=np.float32)
     # one broadcast multiply: the per-channel gains and the exposure scalar
     # fold into a single per-channel factor
     gexp = g * np.float32(2.0**edits.exposure_ev)
+    if edits.protect_knee is not None and edits.exposure_ev != 0.0:
+        return protect_curve(lin, gexp, edits.protect_knee)
     return np.clip(lin * gexp, 0.0, None).astype(np.float32)
 
 

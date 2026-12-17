@@ -55,6 +55,7 @@ from .pipeline import (
     DEFAULT_EDITS,
     EV_MAX,
     K_DEFAULT,
+    PROTECT_KNEE,
     STRENGTH_MAX,
     TINT_MAX,
     Edits,
@@ -414,6 +415,16 @@ class MainWindow(QMainWindow):
         self._act_histo.setShortcut("Ctrl+H")
         self._act_histo.toggled.connect(self._preview.set_histogram)
 
+        # highlight protection: per-image, undoable, checkable in both places
+        self._act_protect = QAction(
+            icon("highlight"), "Highlight protection (Ctrl+W)", self
+        )
+        self._act_protect.setCheckable(True)
+        self._act_protect.setShortcut("Ctrl+W")
+        self._act_protect.toggled.connect(self._toggle_protect)
+        self._icon_actions.append((self._act_protect, "highlight"))
+        tb.addAction(self._act_protect)
+
         self._act_quit = QAction("Quit", self)
         self._act_quit.setShortcut("Ctrl+Q")
         self._act_quit.triggered.connect(self.close)
@@ -468,6 +479,7 @@ class MainWindow(QMainWindow):
         m_view.addAction(self._act_sort)
         m_view.addAction(self._act_collapse)
         m_view.addAction(self._act_histo)
+        m_view.addAction(self._act_protect)
         m_help = menubar.addMenu("&Help")
         m_help.addAction(self._act_about)
 
@@ -634,6 +646,16 @@ class MainWindow(QMainWindow):
         self._act_favorite.setIcon(
             icon("star-filled") if self._favorite else icon("star")
         )
+
+    def _toggle_protect(self, checked: bool) -> None:
+        """Toggle per-image highlight protection through the commit path."""
+        if self._path is None:
+            return
+        knee = PROTECT_KNEE if checked else None
+        new = dataclasses.replace(self._edits, protect_knee=knee)
+        if new == self._edits:
+            return
+        self._commit(new)
 
     # -- favorites-only filter (plan D5/D3/D4) ---------------------------------
     def _toggle_filter(self, checked: bool) -> None:
@@ -1382,8 +1404,10 @@ class MainWindow(QMainWindow):
             self._act_sat_plus,
             self._act_picker,
             self._act_copy,
+            self._act_protect,
         ):
             act.setEnabled(has_img)
+        self._act_protect.setChecked(self._edits.protect_knee is not None)
         self._act_export.setEnabled(
             bool(self._list.visible_paths()) and not self._export_running
         )

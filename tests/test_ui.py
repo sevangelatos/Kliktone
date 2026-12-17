@@ -32,10 +32,12 @@ from shutterbox.pipeline import (
     DEFAULT_EDITS,
     Edits,
     K_DEFAULT,
+    PROTECT_KNEE,
     SHADOWS_STEP,
     linearise,
     load_jpeg,
     render,
+    render_linear,
 )
 from shutterbox.preview import ZOOM_MAX, ZOOM_MIN, Preview
 from shutterbox.sidecar import load as load_sidecar
@@ -388,6 +390,7 @@ EXPECTED_SHORTCUTS = {
     "_act_favorite": ["S"],
     "_act_sort": ["Ctrl+Shift+S"],
     "_act_histo": ["Ctrl+H"],
+    "_act_protect": ["Ctrl+W"],
     "_act_collapse": ["Ctrl+B"],
     "_act_rot_left": ["Ctrl+Left"],
     "_act_rot_right": ["Ctrl+Right"],
@@ -700,6 +703,104 @@ def test_filter_zero_favorites_clears_current(qapp, tmp_path):
     assert win._lbl_num.text() == "–/–"
     win._act_filter.setChecked(False)
     assert len(win._list.visible_paths()) == 3
+
+
+def test_protect_curve_pins_and_shapes():
+    from shutterbox.pipeline import protect_curve
+
+    xs = np.linspace(0.0, 1.0, 1001).astype(np.float32)
+    frame = np.stack([xs] * 3, axis=-1)[None, :, :]
+    y_up = protect_curve(frame, np.array([4.0] * 3, np.float32), 0.75)[0, :, 0]
+    assert y_up[0] == 0.0 and y_up[-1] == 1.0
+    assert np.all(np.diff(y_up) >= 0)
+    assert y_up[:-1].max() < 1.0, "+EV must not flat-clip below pure white"
+    y_dn = protect_curve(frame, np.array([0.25] * 3, np.float32), 0.75)[0, :, 0]
+    assert y_dn[0] == 0.0 and y_dn[-1] == 1.0
+    assert np.all(np.diff(y_dn) >= 0)
+    x99 = np.array([[[0.99, 0.99, 0.99]]], np.float32)
+    y99 = protect_curve(x99, np.array([0.25] * 3, np.float32), 0.75)[0, 0, 0]
+    assert y99 >= 0.98
+
+
+def test_render_linear_protection_moves_only_highlights():
+    lin = np.linspace(0.0, 1.0, 256, dtype=np.float32)
+    frame = np.stack([lin] * 3, axis=-1)[None, :, :]
+    plain = render_linear(frame, Edits(exposure_ev=1.0))[0, :, 0]
+    prot = render_linear(
+        frame, Edits(exposure_ev=1.0, protect_knee=PROTECT_KNEE)
+    )[0, :, 0]
+    assert np.allclose(prot[:96], plain[:96]), "below the knee stays the multiply"
+    assert plain[200] > 1.0 and prot[200] <= 1.0 and prot[200] < plain[200]
+    assert prot[255] == 1.0
+    ident = render_linear(frame, Edits(exposure_ev=1.0, protect_knee=None))
+    assert np.allclose(ident[0, :, 0], plain)
+    off = render_linear(frame, Edits(protect_knee=PROTECT_KNEE))
+    assert np.allclose(off[0], frame[0]), "protection alone is identity"
+
+
+def test_protect_knee_sidecar_undo_reset(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    path = win._path
+    win._act_protect.trigger()
+    assert win._edits.protect_knee == PROTECT_KNEE
+    raw = json.loads(sidecar_path(path).read_text())
+    assert raw["protect_knee"] == PROTECT_KNEE
+    win.undo()
+    assert win._edits.protect_knee is None
+    assert "protect_knee" not in json.loads(sidecar_path(path).read_text())
+    win.redo()
+    assert win._edits.protect_knee == PROTECT_KNEE
+    win._act_reset.trigger()
+    assert win._edits.protect_knee is None
+    assert "protect_knee" not in json.loads(sidecar_path(path).read_text())
+
+
+def test_protect_knee_copied_with_edits(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._act_protect.trigger()
+    win._act_copy.trigger()
+    win._list.select_row(1)
+    assert win._edits.protect_knee is None
+    win._act_paste.trigger()
+    raw = json.loads(sidecar_path(win._list.path_of(1)).read_text())
+    assert raw.get("protect_knee") == PROTECT_KNEE
+
+
+def test_protection_only_sidecar_marks_edited(qapp, tmp_path):
+    from shutterbox.sidecar import save as save_sc
+
+    save_sc(tmp_path / "a.jpg", Edits(protect_knee=PROTECT_KNEE))
+    win = _window3(qapp, tmp_path)
+    assert str(tmp_path / "a.jpg") in win._list._edited
+
+
+def test_protect_check_state_follows_image(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._act_protect.trigger()
+    assert win._act_protect.isChecked()
+    win._list.select_row(1)
+    assert not win._act_protect.isChecked()
+    win._list.select_row(0)
+    assert win._act_protect.isChecked()
+
+
+def test_protected_export_differs_in_highlights(qapp, tmp_path, monkeypatch):
+    from PIL import Image as PILImage
+
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    win = _window3(qapp, tmp_path)
+    win._act_ev_plus.trigger()
+    dst1 = tmp_path / "d1"
+    dst2 = tmp_path / "d2"
+    win._act_protect.trigger()
+    win._start_export_batch([win._path], _export_opts(dst1))
+    assert _wait(lambda: not win._export_running, 30000)
+    win._act_protect.trigger()
+    win._start_export_batch([win._path], _export_opts(dst2))
+    assert _wait(lambda: not win._export_running, 30000)
+    a = np.asarray(PILImage.open(dst1 / "a.jpg").convert("RGB"), np.int16)
+    b = np.asarray(PILImage.open(dst2 / "a.jpg").convert("RGB"), np.int16)
+    assert np.abs(a - b).max() > 8
 
 
 def test_export_all_scope_snapshots_at_click(qapp, tmp_path, monkeypatch):
