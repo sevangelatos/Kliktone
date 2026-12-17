@@ -107,7 +107,9 @@ Holding **Space** shows the current image rendered at default edits;
 releasing restores the edited render. The default render is computed once
 per loaded image and cached. The gesture owns Space app-wide (a focused
 toolbar button is never activated by it), except inside text fields and
-while a modal dialog is open.
+while a modal dialog is open. A hold is exactly one press and one
+release: key auto-repeats are ignored, and compare resets if the window
+loses activation or a modal dialog opens.
 
 ### Info bar
 

@@ -174,6 +174,7 @@ class MainWindow(QMainWindow):
         self._export_agg = {"targets": [], "results": [], "dispatched": [], "inflight": 0, "next": 0, "total": 0}
         self._export_opts: dict = {}
         self._compare_active = False
+        self._compare_hooked = False
 
         self._build_ui()
         app = QApplication.instance()
@@ -450,13 +451,6 @@ class MainWindow(QMainWindow):
         esc = QShortcut(QKeySequence(Qt.Key_Escape), self)
         esc.activated.connect(self._cancel_picker)
 
-        # decision 20: Space holds the unedited proxy render; the
-        # ShortcutOverride in eventFilter keeps a focused button from
-        # eating the key, and toolbar activation releases focus.
-        space = QShortcut(QKeySequence(Qt.Key_Space), self)
-        space.setContext(Qt.ApplicationShortcut)
-        space.activated.connect(self._compare_start)
-
         for act in tb.actions():
             if act is not None:
                 act.triggered.connect(self._release_toolbar_focus)
@@ -697,6 +691,7 @@ class MainWindow(QMainWindow):
             self._list.reapply_sort()
 
     def _about(self) -> None:
+        self._before_modal()
         QMessageBox.about(
             self,
             "About Shutterbox",
@@ -889,16 +884,35 @@ class MainWindow(QMainWindow):
                 fw = QApplication.focusWidget()
                 if isinstance(fw, (QLineEdit, QAbstractSpinBox)):
                     return False  # the widget types a space
-                # the ApplicationShortcut above is the primary path on a real
-                # platform; this branch also covers synthetic key events. The
-                # press is consumed only once the gesture took over, so a
-                # focused list does not page-down underneath the compare.
+                if event.isAutoRepeat():
+                    return True  # one press and one release per hold
+                # the filter owns the gesture; consuming the press keeps a
+                # focused list from page-downing underneath the compare.
                 self._compare_start()
                 return self._compare_active
             elif self._compare_active:
                 self._compare_stop()
                 return True
         return super().eventFilter(obj, event)
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if not self._compare_hooked:
+            self._compare_hooked = True
+            handle = self.windowHandle()
+            if handle is not None:
+                # losing activation (alt-tab, dialog taking over) can swallow
+                # the KeyRelease of a held Space; reset compare instead.
+                handle.activeChanged.connect(self._on_active_changed)
+
+    def _on_active_changed(self) -> None:
+        handle = self.windowHandle()
+        if handle is not None and not handle.isActive():
+            self._compare_stop()
+
+    def _before_modal(self) -> None:
+        """A modal dialog can swallow the KeyRelease of a held Space."""
+        self._compare_stop()
 
     # -- picker ----------------------------------------------------------------------------
     def _toggle_picker(self) -> None:
@@ -1027,6 +1041,7 @@ class MainWindow(QMainWindow):
     def _export_current(self) -> None:
         if self._path is None or self._export_running:
             return
+        self._before_modal()
         dlg = ExportDialog(self._path, self)
         if dlg.exec() != QDialog.Accepted:
             return
@@ -1064,6 +1079,7 @@ class MainWindow(QMainWindow):
         if not targets:
             self.statusBar().showMessage("export selected: nothing selected", 5000)
             return
+        self._before_modal()
         dlg = ExportDialog(targets[0], self)
         dlg.setWindowTitle(
             f"Export {len(targets)} image{'s' if len(targets) != 1 else ''}…"

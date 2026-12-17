@@ -18,8 +18,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PIL import Image
-from PySide6.QtCore import QPoint, QPointF, Qt, QSettings, QSize
-from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette
+from PySide6.QtCore import QPoint, QPointF, Qt, QSettings, QSize, QEvent
+from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette, QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu
 
 from shutterbox.icons import available_icons, icon, refresh as icons_refresh
@@ -731,6 +731,68 @@ def test_delete_button_off_toolbar(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     assert win._act_delete not in win._tb.actions()
     assert win._act_delete in _menu_actions(win)
+
+
+def test_space_hold_is_exactly_two_events(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    prev = win._preview
+    _wait(lambda: prev._lin_proxy is not None)
+    win._step_contrast(5)  # edited view must differ from the compare view
+    QApplication.processEvents()
+    edited = prev._item_proxy.pixmap().toImage()
+
+    toggles = {True: 0, False: 0}
+    real = prev.set_compare
+
+    def spy(on):
+        result = real(on)
+        if result:
+            toggles[on] += 1
+        return result
+
+    prev.set_compare = spy
+    try:
+        QApplication.sendEvent(
+            win, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+        )
+        for _ in range(50):
+            QApplication.sendEvent(
+                win,
+                QKeyEvent(
+                    QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier, autorep=True
+                ),
+            )
+        assert win._compare_active
+        assert prev._item_proxy.pixmap().toImage() == win._preview._compare_pixmap.toImage()
+        QApplication.sendEvent(
+            win, QKeyEvent(QEvent.KeyRelease, Qt.Key_Space, Qt.NoModifier)
+        )
+    finally:
+        prev.set_compare = real
+    assert not win._compare_active
+    assert toggles == {True: 1, False: 1}
+    assert prev._compare_pixmap is None
+    assert prev._item_proxy.pixmap().toImage() == edited
+
+
+def test_compare_resets_on_deactivate_and_modal(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    _wait(lambda: win._preview._lin_proxy is not None)
+    QApplication.sendEvent(
+        win, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    )
+    assert win._compare_active
+    handle = win.windowHandle()
+    assert handle is not None
+    handle.isActive = lambda: False  # offscreen state is not activation
+    handle.activeChanged.emit()
+    assert not win._compare_active
+    QApplication.sendEvent(
+        win, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    )
+    assert win._compare_active
+    win._before_modal()
+    assert not win._compare_active
 
 
 def _has_dot(win, path) -> bool:
