@@ -76,17 +76,12 @@ from .undo import UndoStack
 LAST_DIR_KEY = "ui/last_dir"
 
 
-def _fmt_ev(ev: float) -> str:
-    return f"{ev:+.2f} EV"
-
-
-def _fmt_tint(t: int) -> str:
-    return f"{t:+d}" if t else "0"
-
-
-def _fmt_strength(s: int) -> str:
-    """Signed strength for contrast/shadows/saturation readouts."""
-    return f"{s:+d}" if s else "0"
+def _fmt_val(val: float, suffix: str, prec: int = 0) -> str:
+    """Format a signed value with a suffix and specified precision."""
+    s = f" {suffix}" if suffix else ""
+    if prec > 0:
+        return f"{val:+.{prec}f}{s}"
+    return f"{val:+d}{s}" if val else "0" if not suffix else f"0{s}"
 
 
 class _ExportBatchSignals(QObject):
@@ -255,19 +250,19 @@ class MainWindow(QMainWindow):
         )
         self._act_auto_wb.setShortcut("A")
 
-        self._lbl_ev = QLabel(_fmt_ev(0.0))
-        self._lbl_k = QLabel("0 K")
-        self._lbl_tint = QLabel(_fmt_tint(0))
-        self._lbl_c = QLabel(_fmt_strength(0))
-        self._lbl_s = QLabel(_fmt_strength(0))
-        self._lbl_sat = QLabel(_fmt_strength(0))
+        self._lbl_ev = QLabel(_fmt_val(0.0, "EV", 2))
+        self._lbl_k = QLabel(_fmt_val(0, "K"))
+        self._lbl_tint = QLabel(_fmt_val(0, ""))
+        self._lbl_c = QLabel(_fmt_val(0, ""))
+        self._lbl_s = QLabel(_fmt_val(0, ""))
+        self._lbl_sat = QLabel(_fmt_val(0, ""))
         # reserve each label's widest string so the toolbar never jitters
-        self._fit_label(self._lbl_ev, f"{EV_MAX:+.2f} EV")
-        self._fit_label(self._lbl_k, "+9999 K")  # sign + 4 digits; extremes widen
-        self._fit_label(self._lbl_tint, f"{TINT_MAX:+d}")
-        self._fit_label(self._lbl_c, f"{STRENGTH_MAX:+d}")
-        self._fit_label(self._lbl_s, f"{STRENGTH_MAX:+d}")
-        self._fit_label(self._lbl_sat, f"{STRENGTH_MAX:+d}")
+        self._fit_label(self._lbl_ev, _fmt_val(EV_MAX, "EV", 2))
+        self._fit_label(self._lbl_k, _fmt_val(9999, "K"))  # sign + 4 digits; extremes widen
+        self._fit_label(self._lbl_tint, _fmt_val(TINT_MAX, ""))
+        self._fit_label(self._lbl_c, _fmt_val(STRENGTH_MAX, ""))
+        self._fit_label(self._lbl_s, _fmt_val(STRENGTH_MAX, ""))
+        self._fit_label(self._lbl_sat, _fmt_val(STRENGTH_MAX, ""))
         # Clicking a value label resets its own row to neutral (plan D14).
         self._row_reset = {
             self._lbl_ev: "ev",
@@ -1386,13 +1381,13 @@ class MainWindow(QMainWindow):
     def _refresh_edit_ui(self) -> None:
         has_img = self._path is not None
         stack = self._current_stack()
-        self._lbl_ev.setText(_fmt_ev(self._edits.exposure_ev))
+        self._lbl_ev.setText(_fmt_val(self._edits.exposure_ev, "EV", 2))
         delta = self._edits.temperature_k - K_DEFAULT
         self._lbl_k.setText(f"{delta:+d} K" if delta else "0 K")
-        self._lbl_tint.setText(_fmt_tint(self._edits.tint))
-        self._lbl_c.setText(_fmt_strength(self._edits.contrast))
-        self._lbl_s.setText(_fmt_strength(self._edits.shadows))
-        self._lbl_sat.setText(_fmt_strength(self._edits.saturation))
+        self._lbl_tint.setText(_fmt_val(self._edits.tint, ""))
+        self._lbl_c.setText(_fmt_val(self._edits.contrast, ""))
+        self._lbl_s.setText(_fmt_val(self._edits.shadows, ""))
+        self._lbl_sat.setText(_fmt_val(self._edits.saturation, ""))
         for act in (
             self._act_ev_minus,
             self._act_ev_plus,
