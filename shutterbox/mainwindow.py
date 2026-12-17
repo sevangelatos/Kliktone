@@ -289,7 +289,21 @@ class MainWindow(QMainWindow):
             "plus", "Exposure +⅓ EV (=)", lambda: self._step_exposure(1)
         )
         self._act_ev_plus.setShortcut("=")
-        self._add_readout(self._act_ev_minus, self._lbl_ev, self._act_ev_plus, separator=True)
+
+        # highlight protection: per-image, undoable, checkable in both places
+        self._act_protect = QAction(
+            icon("highlight"), "Highlight protection (Ctrl+W)", self
+        )
+        self._act_protect.setCheckable(True)
+        self._act_protect.setShortcut("Ctrl+W")
+        self._act_protect.toggled.connect(self._toggle_protect)
+        self._icon_actions.append((self._act_protect, "highlight"))
+
+        # the protection toggle rides in the exposure cluster, right after
+        # its readout label, before the cluster separator
+        self._add_readout(self._act_ev_minus, self._lbl_ev, self._act_ev_plus)
+        tb.addAction(self._act_protect)
+        tb.addSeparator()
 
         self._act_k_minus = self._action(
             "temperature-minus", "Temperature −250 K (,)", lambda: self._step_temperature(-1)
@@ -414,16 +428,6 @@ class MainWindow(QMainWindow):
         self._act_histo.setCheckable(True)
         self._act_histo.setShortcut("Ctrl+H")
         self._act_histo.toggled.connect(self._preview.set_histogram)
-
-        # highlight protection: per-image, undoable, checkable in both places
-        self._act_protect = QAction(
-            icon("highlight"), "Highlight protection (Ctrl+W)", self
-        )
-        self._act_protect.setCheckable(True)
-        self._act_protect.setShortcut("Ctrl+W")
-        self._act_protect.toggled.connect(self._toggle_protect)
-        self._icon_actions.append((self._act_protect, "highlight"))
-        tb.addAction(self._act_protect)
 
         self._act_quit = QAction("Quit", self)
         self._act_quit.setShortcut("Ctrl+Q")

@@ -106,11 +106,11 @@ with the toolbar, so every path below has exactly one implementation.
 6. **Help → About** — build and attribution notice.
 
 Toolbar, left to right: collapse list, open folder, export, export
-selected, undo, redo, reset, copy, paste, exposure cluster, temperature
+selected, undo, redo, reset, copy, paste, exposure cluster (the
+highlight-protection toggle follows its readout label), temperature
 cluster, tint cluster, picker + auto white balance, contrast cluster,
-shadows cluster, saturation cluster, favorite star, favorites filter,
-highlight protection; zoom cluster at the
-right end.
+shadows cluster, saturation cluster, favorite star, favorites filter;
+zoom cluster at the right end.
 Every cluster boundary is a separator. Inside each adjustment cluster the
 two step buttons sit adjacent with the signed numeric readout in a
 fixed-width box after them, so the toolbar never reflows as values
