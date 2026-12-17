@@ -1,0 +1,76 @@
+"""Rotate by composing the EXIF Orientation tag (plan decision 7).
+
+Pixels are untouched: a rotation only rewrites the tag, and every decode
+path (pipeline.load_jpeg, thumbnails, export) bakes orientation at read
+time. The four orientations form a cyclic group under 90-degree
+composition, so the inverse of a rotation restores the original tag; that
+is why rotation lives in no sidecar, no undo stack and no copy/paste.
+
+exiftool spelling: ``-Orientation=1`` is misread by this build (writes 3);
+the ``#=`` numeric spelling writes the intended value (see exporter's
+_metadata_pass note). Note the ``=``: ``-Orientation#6`` without it is an
+invalid tag name and silently changes nothing while exiting 0.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+from PIL import Image
+
+ORIENTATION_TAG = 274
+
+# +90 degrees clockwise / counter-clockwise composition of the four
+# orientations, as the group product requires (1=upright, 6=90 CW,
+# 3=180, 8=90 CCW).
+ROTATE_RIGHT = {1: 6, 6: 3, 3: 8, 8: 1}
+ROTATE_LEFT = {1: 8, 8: 3, 3: 6, 6: 1}
+
+
+class RotateError(RuntimeError):
+    """Raised when the Orientation tag cannot be composed."""
+
+
+def current_orientation(path: str | Path) -> int:
+    """Stored Orientation value; a file with no tag is treated as 1."""
+    with Image.open(path) as im:
+        value = im.getexif().get(ORIENTATION_TAG)
+    return int(value) if value else 1
+
+
+def composed_orientation(path: str | Path, direction: str) -> int:
+    """Orientation value after rotating ``direction`` ("left"/"right")."""
+    table = ROTATE_RIGHT if direction == "right" else ROTATE_LEFT
+    return table[current_orientation(path)]
+
+
+def rotate_file(path: str | Path, direction: str) -> int:
+    """Rewrite the Orientation tag one quarter-turn; returns the new value.
+
+    Raises RotateError when exiftool is missing or the rewrite fails; the
+    file is left untouched in both cases.
+    """
+    path = Path(path)
+    if direction not in ("left", "right"):
+        raise RotateError(f"unknown rotation direction {direction!r}")
+    if shutil.which("exiftool") is None:
+        raise RotateError("exiftool not found on PATH: rotate is unavailable")
+    new = composed_orientation(path, direction)
+    proc = subprocess.run(
+        [
+            "exiftool",
+            "-overwrite_original",
+            f"-Orientation#={new}",
+            f"-XMP-tiff:Orientation#={new}",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RotateError(
+            f"cannot rotate {path.name}: {proc.stderr.strip() or 'exiftool failed'}"
+        )
+    return new

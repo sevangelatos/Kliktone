@@ -18,11 +18,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PIL import Image
-from PySide6.QtCore import QPoint, QPointF, Qt, QSettings
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtCore import QPoint, QPointF, Qt, QSettings, QSize
+from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QMenu
 
-from shutterbox.icons import available_icons, icon
+from shutterbox.icons import available_icons, icon, refresh as icons_refresh
 from shutterbox.imagelist import SORT_BY_FILENAME_KEY, sort_by_filename_enabled, ImageList
 from shutterbox.mainwindow import MainWindow
 from shutterbox.pipeline import DEFAULT_EDITS, Edits, linearise, load_jpeg, render
@@ -373,6 +373,8 @@ EXPECTED_SHORTCUTS = {
     "_act_s_plus": ["Alt+Down"],
     "_act_sort": ["Ctrl+Shift+S"],
     "_act_collapse": ["Ctrl+B"],
+    "_act_rot_left": ["Ctrl+Left"],
+    "_act_rot_right": ["Ctrl+Right"],
 }
 NO_SHORTCUT = {"_act_about"}
 # the approved menu tree carries no picker entry; it is toolbar-only
@@ -631,3 +633,105 @@ def test_refresh_keeps_current_and_nearest_row(qapp, tmp_path):
     QApplication.processEvents()
     assert win._path.endswith("c.jpg")  # min(old row 1, count-1 1) = row 1
     assert win._lbl_num.text() == "2/2"
+
+
+def _rect_jpeg(path, w: int, h: int) -> Path:
+    x = np.linspace(0, 255, w, dtype=np.uint8)
+    y = np.linspace(0, 255, h, dtype=np.uint8)
+    arr = np.stack(
+        [np.tile(x, (h, 1)), np.tile(y[:, None], (1, w)), np.full((h, w), 128, np.uint8)],
+        -1,
+    ).astype(np.uint8)
+    Image.fromarray(arr).save(path, quality=95)
+    return path
+
+
+def test_rotate_reloads_preview_and_refreshes_thumb(qapp, tmp_path):
+    from shutterbox import rotate as rot_mod
+
+    p = _rect_jpeg(tmp_path / "a.jpg", 200, 100)
+    win = MainWindow()
+    win.show()
+    win.open_directory(tmp_path)
+    win._list.wait_for_thumbs(30000)
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None)
+    _wait(lambda: win._preview.linear_full() is not None)
+    assert win._preview.linear_full().shape == (100, 200, 3)
+    assert str(p) in win._list._cache
+    win._act_rot_right.trigger()
+    QApplication.processEvents()
+    # the row's cache entry is dropped by the rotation, not kept stale
+    assert str(p) not in win._list._cache
+    assert rot_mod.current_orientation(p) == 6
+    assert win._list.wait_for_thumbs(30000)
+    assert _wait(
+        lambda: win._preview.linear_full() is not None
+        and win._preview.linear_full().shape == (200, 100, 3)
+    )
+    thumb = win._list._cache.get(str(p))
+    assert thumb is not None and thumb.height() > thumb.width()
+
+
+def test_info_bar_text_and_recompute(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    _wait(lambda: win._lbl_info.text() != "")
+    text = win._lbl_info.text()
+    assert text.count(" · ") == 6
+    assert win._lbl_info.toolTip() == text
+    # the gradient fixtures carry no EXIF: every slot but KB is a dash
+    assert text.startswith("– · – · – · – · – · ")
+    win._nav(1)
+    _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
+    assert win._lbl_info.text() == text
+    # recomputed after a refresh too (decision 24)
+    win.open_directory(tmp_path)
+    QApplication.processEvents()
+    assert win._lbl_info.text() == text
+
+
+def _mean_icon_luminance(pix):
+    img = pix.toImage().convertToFormat(QImage.Format_ARGB32)
+    arr = np.frombuffer(img.bits(), np.uint8).reshape(img.height(), img.width(), 4)
+    opaque = arr[:, :, 3] > 0
+    return float(arr[opaque, :3].mean()) if opaque.any() else 0.0
+
+
+def test_dark_mode_icons_invert(qapp, tmp_path):
+    saved = qapp.palette()
+    light = _mean_icon_luminance(
+        icon("folder-open").pixmap(QSize(20, 20), QIcon.Normal, QIcon.Off)
+    )
+    pal = QPalette()
+    dark, bright = QColor(45, 45, 45), QColor(240, 240, 240)
+    for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+        for role in (
+            QPalette.ColorRole.Window,
+            QPalette.ColorRole.Button,
+            QPalette.ColorRole.Base,
+            QPalette.ColorRole.AlternateBase,
+        ):
+            pal.setColor(group, role, dark)
+        for role in (
+            QPalette.ColorRole.ButtonText,
+            QPalette.ColorRole.WindowText,
+            QPalette.ColorRole.Text,
+        ):
+            pal.setColor(group, role, bright)
+    try:
+        win = MainWindow()
+        win.show()
+        qapp.setPalette(pal)
+        for _ in range(20):
+            QApplication.processEvents()
+        darkened = _mean_icon_luminance(
+            icon("folder-open").pixmap(QSize(20, 20), QIcon.Normal, QIcon.Off)
+        )
+        # the glyph strokes follow the palette: light on dark, dark on light
+        assert darkened > light + 50
+        assert win._tb.palette().color(QPalette.ColorRole.Button).lightness() < 100
+    finally:
+        qapp.setPalette(saved)
+        icons_refresh()
+        for _ in range(5):
+            QApplication.processEvents()

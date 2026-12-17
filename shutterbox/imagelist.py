@@ -114,8 +114,7 @@ class ImageList(QListWidget):
             edits, _warn = load_sidecar(p)
             if not edits.is_default():
                 self._edited.add(str(p))
-            job = _ThumbJob(p, self._signals)
-            QThreadPool.globalInstance().start(job)
+            self._start_thumb(p)
         return len(paths)
 
     def _sort_key(self, paths: list[Path]):
@@ -150,6 +149,19 @@ class ImageList(QListWidget):
 
     def wait_for_thumbs(self, ms: int = 10000) -> bool:
         return QThreadPool.globalInstance().waitForDone(ms)
+
+    def _start_thumb(self, path: Path) -> None:
+        QThreadPool.globalInstance().start(_ThumbJob(path, self._signals))
+
+    def invalidate_thumb(self, path_str: str) -> None:
+        """Drop the cached thumbnail and re-decode it (after a rotation)."""
+        self._cache.pop(path_str, None)
+        item = self._item_for(path_str)
+        if item is None:
+            return
+        item.setIcon(QIcon())
+        if Path(path_str).exists():
+            self._start_thumb(Path(path_str))
 
     # -- items ----------------------------------------------------------------
     def _item_for(self, path_str: str) -> QListWidgetItem | None:

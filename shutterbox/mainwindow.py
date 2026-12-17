@@ -1,8 +1,9 @@
 """Main window: toolbar, image list, preview, status bar and all wiring.
 
 Toolbar (plan Rev 5 layout): collapse | Open | Export | Undo / Redo / Reset |
-Copy / Paste | Picker | exposure -/+ | temperature -/+ | tint -/+ | contrast
--/+ | shadows -/+ | Delete … spacer … | zoom out / fit / 1:1 / zoom in / %. The
+Copy / Paste | Rotate left / right | Picker | exposure -/+ | temperature -/+ |
+tint -/+ | contrast -/+ | shadows -/+ | Delete … spacer … | zoom out / fit /
+1:1 / zoom in / %. The
 menu bar (File/Edit/Adjust/View/Help) shares every QAction with the toolbar. Every committed edit pushes one undo snapshot, writes the
 sidecar and refreshes list marker + preview. Undo stacks are per image and
 session-only, seeded at the sidecar baseline (cross-session undo floor).
@@ -18,7 +19,7 @@ import dataclasses
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QRunnable, QSize, QSettings, Qt, QThreadPool, Signal
+from PySide6.QtCore import QObject, QEvent, QRunnable, QSize, QSettings, Qt, QThreadPool, Signal
 from PySide6.QtGui import QAction, QColor, QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -37,6 +38,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import exporter
+from . import icons
+from . import exifinfo
+from . import rotate
 from .exportdialog import ExportDialog
 from .icons import icon
 from .imagelist import sort_by_filename_enabled, SORT_BY_FILENAME_KEY, ImageList
@@ -117,6 +121,7 @@ class MainWindow(QMainWindow):
 
     # -- construction ------------------------------------------------------------
     def _build_ui(self) -> None:
+        self._icon_actions: list[tuple[QAction, str]] = []
         central = QFrame(self)
         row = QHBoxLayout(central)
         row.setContentsMargins(0, 0, 0, 0)
@@ -185,6 +190,17 @@ class MainWindow(QMainWindow):
         )
         self._act_paste.setShortcut("Ctrl+V")
         tb.addActions([self._act_copy, self._act_paste])
+        tb.addSeparator()
+
+        self._act_rot_left = self._action(
+            "rotate", "Rotate left (Ctrl+Left)", lambda: self._rotate("left")
+        )
+        self._act_rot_left.setShortcut("Ctrl+Left")
+        self._act_rot_right = self._action(
+            "rotate-clockwise", "Rotate right (Ctrl+Right)", lambda: self._rotate("right")
+        )
+        self._act_rot_right.setShortcut("Ctrl+Right")
+        tb.addActions([self._act_rot_left, self._act_rot_right])
         tb.addSeparator()
 
         self._act_picker = self._action("color-picker", "Picker (P)", self._toggle_picker)
@@ -309,6 +325,8 @@ class MainWindow(QMainWindow):
         m_edit.addSeparator()
         m_edit.addActions([self._act_reset, self._act_copy, self._act_paste])
         m_edit.addSeparator()
+        m_edit.addActions([self._act_rot_left, self._act_rot_right])
+        m_edit.addSeparator()
         m_edit.addAction(self._act_delete)
         m_adjust = menubar.addMenu("&Adjust")
         m_adjust.addActions(
@@ -341,9 +359,11 @@ class MainWindow(QMainWindow):
         esc.activated.connect(self._cancel_picker)
 
         self._lbl_num = QLabel("–/–")
+        self._lbl_info = QLabel("")
         self._swatch = QLabel()
         self._swatch.hide()
         sb = self.statusBar()
+        sb.addPermanentWidget(self._lbl_info)
         sb.addPermanentWidget(self._lbl_num)
         sb.addPermanentWidget(self._swatch)
 
@@ -359,7 +379,29 @@ class MainWindow(QMainWindow):
     def _action(self, icon_name: str, tooltip: str, slot) -> QAction:
         act = QAction(icon(icon_name), tooltip, self)
         act.triggered.connect(slot)
+        self._icon_actions.append((act, icon_name))
         return act
+
+    def event(self, e) -> bool:
+        # Dark mode follows the system palette (decision 18): cached icons
+        # keep the palette they were built with, so drop and re-set them.
+        if e.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange):
+            icons.refresh()
+            self._reapply_icons()
+        return super().event(e)
+
+    def _reapply_icons(self) -> None:
+        for act, icon_name in self._icon_actions:
+            act.setIcon(icon(icon_name))
+
+    def _update_info_bar(self) -> None:
+        if self._path is None:
+            self._lbl_info.setText("")
+            self._lbl_info.setToolTip("")
+            return
+        text = exifinfo.info_text(exifinfo.info_slots(self._path))
+        self._lbl_info.setText(text)
+        self._lbl_info.setToolTip(text)
 
     def _gap(self, width: int = 10) -> QWidget:
         """Fixed-width spacer widget for the toolbar."""
@@ -408,6 +450,7 @@ class MainWindow(QMainWindow):
             self.open_image(path)
         else:
             self._update_number()
+        self._update_info_bar()
         return n
 
     def _toggle_panel(self) -> None:
@@ -456,6 +499,7 @@ class MainWindow(QMainWindow):
         # edit action.
         self._preview.set_edits(self._edits)
         self._update_number()
+        self._update_info_bar()
         self._refresh_edit_ui()
 
     def _current_stack(self) -> UndoStack | None:
@@ -512,6 +556,25 @@ class MainWindow(QMainWindow):
         n = self._list.count()
         row = self._list.currentRow()
         self._lbl_num.setText(f"{row + 1}/{n}" if n else "–/–")
+
+    def _rotate(self, direction: str) -> None:
+        """Rotate the current image one quarter-turn (decision 7).
+
+        The Orientation tag is composed on disk; pixels are untouched.
+        The preview re-decodes under the new tag and the row's thumbnail is
+        dropped and re-fetched. Failures report on the status bar and change
+        nothing.
+        """
+        if self._path is None:
+            return
+        try:
+            rotate.rotate_file(self._path, direction)
+        except rotate.RotateError as exc:
+            self.statusBar().showMessage(str(exc), 8000)
+            return
+        self._preview.load(self._path)
+        self._preview.set_edits(self._edits)
+        self._list.invalidate_thumb(self._path)
 
     def _commit(self, edits: Edits) -> None:
         stack = self._current_stack()
@@ -695,6 +758,7 @@ class MainWindow(QMainWindow):
             self._preview.clear()
             self._swatch.hide()
             self._update_number()
+            self._update_info_bar()
             self._refresh_edit_ui()
 
     # -- export --------------------------------------------------------------------------------
