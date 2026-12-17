@@ -92,7 +92,9 @@ with the toolbar, so every path below has exactly one implementation.
    reports and changes nothing.
 5. **View menu** — previous / next image (`Left` / `Right`), zoom out /
    fit / 1:1 / zoom in (`Ctrl+-`, `Ctrl+0`, `Ctrl+1`, `Ctrl+=`), sort
-   toggle, and collapse / expand the list (`Ctrl+B`).
+   toggle, collapse / expand the list (`Ctrl+B`), and the RGB histogram
+   overlay (`Ctrl+H`): per-channel outlines on a translucent panel pinned
+   to the bottom-right of the view, off by default.
 6. **Help → About** — build and attribution notice.
 
 Toolbar, left to right: collapse list, open folder, export, export
@@ -151,6 +153,7 @@ the line.
 | `Ctrl+-` / `Ctrl+0` / `Ctrl+1` / `Ctrl+=` | zoom out / fit / 1:1 / zoom in |
 | `Ctrl+Shift+S` | sort by filename |
 | `Ctrl+B` | collapse / expand the list |
+| `Ctrl+H` | toggle the RGB histogram overlay |
 | `Space` (hold) | compare against default edits |
 | `1` / `0` / `F` (in preview) | 100% / fit zoom |
 | double-click (in preview) | toggle fit ↔ 1:1 |

@@ -394,6 +394,11 @@ class MainWindow(QMainWindow):
         self._act_sort.setChecked(sort_by_filename_enabled())
         self._act_sort.toggled.connect(self._toggle_sort)
 
+        self._act_histo = QAction("Show histogram", self)
+        self._act_histo.setCheckable(True)
+        self._act_histo.setShortcut("Ctrl+H")
+        self._act_histo.toggled.connect(self._preview.set_histogram)
+
         self._act_quit = QAction("Quit", self)
         self._act_quit.setShortcut("Ctrl+Q")
         self._act_quit.triggered.connect(self.close)
@@ -447,6 +452,7 @@ class MainWindow(QMainWindow):
         m_view.addSeparator()
         m_view.addAction(self._act_sort)
         m_view.addAction(self._act_collapse)
+        m_view.addAction(self._act_histo)
         m_help = menubar.addMenu("&Help")
         m_help.addAction(self._act_about)
 

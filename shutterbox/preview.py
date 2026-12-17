@@ -27,13 +27,17 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
-from PySide6.QtCore import QObject, QPoint, Qt, QThreadPool, QTimer, QRunnable, Signal
-from PySide6.QtGui import QImage, QPainter, QPixmap, QTransform
+from PySide6.QtCore import QObject, QPoint, QRect, Qt, QThreadPool, QTimer, QRunnable, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 
+from . import histogram
 from .pipeline import DEFAULT_EDITS, Edits, linearise, load_jpeg, render
 
 PROXY_MAX = 1600  # plan caps the proxy at 2048; 1600 keeps sync re-render < 100 ms (Probe 3 budget)
+HIST_W, HIST_H = 140, 70
+HIST_MARGIN = 8
+_HIST_COLORS = ((235, 70, 70), (70, 235, 90), (90, 140, 255))
 ZOOM_MIN, ZOOM_MAX = 0.01, 4.0  # plan Rev 5 decision 13: 1%-400%
 WHEEL_STEP = 1.25
 DEBOUNCE_MS = 250
@@ -207,6 +211,9 @@ class Preview(QGraphicsView):
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(DEBOUNCE_MS)
         self._debounce.timeout.connect(self._request_full)
+        self._hist_enabled = False
+        self._hist_frame: np.ndarray | None = None
+        self._hist_counts: np.ndarray | None = None
 
     # -- loading -------------------------------------------------------------
     def load(self, path: str | Path) -> None:
@@ -279,6 +286,9 @@ class Preview(QGraphicsView):
         if edits_gen != self._edits_gen or arr is None:
             return
         self._full_rendered = (gen, edits_gen)
+        if self._hist_enabled:
+            self._hist_frame = arr
+            self._update_hist()
         pm = _pixmap_from_uint8(arr)
         self._full_pixmap = pm
         self._show_full(pm)
@@ -293,6 +303,48 @@ class Preview(QGraphicsView):
         # warm (user was at 1:1) keep it fresh debounced; otherwise wait for
         # the 1:1 transition.
         self._maybe_request_full(debounce=True)
+
+    # -- histogram overlay (plan D9) -------------------------------------------
+    def set_histogram(self, enabled: bool) -> None:
+        self._hist_enabled = bool(enabled)
+        self._update_hist()
+        self.update()
+
+    def _update_hist(self) -> None:
+        if not self._hist_enabled:
+            return
+        frame = self._hist_frame
+        if frame is None and self._lin_proxy is not None:
+            frame = render(self._lin_proxy, self._edits)
+        if frame is None:
+            self._hist_counts = None
+            return
+        self._hist_frame = frame
+        self._hist_counts = histogram.rgb_counts(frame)
+
+    def paintEvent(self, event):  # noqa: N802
+        super().paintEvent(event)
+        counts = self._hist_counts if self._hist_enabled else None
+        if counts is None:
+            return
+        vp = self.viewport()
+        left = vp.width() - HIST_MARGIN - HIST_W
+        top = vp.height() - HIST_MARGIN - HIST_H
+        if left < 0 or top < 0:
+            return
+        rect = QRect(left, top, HIST_W, HIST_H)
+        p = QPainter(vp)
+        p.fillRect(rect, QColor(0, 0, 0, 110))
+        peak = max(1, int(counts.max()))
+        for c in range(3):
+            p.setPen(QPen(QColor(*_HIST_COLORS[c]), 1))
+            pts = []
+            for i in range(counts.shape[1]):
+                x = rect.left() + 1 + i * (rect.width() - 2) / (counts.shape[1] - 1)
+                y = rect.bottom() - 1 - counts[c, i] * (rect.height() - 2) / peak
+                pts.append(QPoint(int(round(x)), int(round(y))))
+            p.drawPolyline(pts)
+        p.end()
 
     def _maybe_request_full(self, debounce: bool) -> None:
         warm = self._full_pixmap is not None
@@ -312,7 +364,11 @@ class Preview(QGraphicsView):
         # render: an async redraw (the sharpening-proxy swap) must not clobber
         # the compare view mid-hold
         edits = DEFAULT_EDITS if self._comparing else self._edits
-        pm = _pixmap_from_uint8(render(self._lin_proxy, edits))
+        frame = render(self._lin_proxy, edits)
+        pm = _pixmap_from_uint8(frame)
+        if not self._comparing:
+            self._hist_frame = frame
+            self._update_hist()
         if self._comparing:
             self._compare_pixmap = pm
         ph, pw = pm.height(), pm.width()

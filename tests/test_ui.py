@@ -20,7 +20,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pytest
 from PIL import Image
-from PySide6.QtCore import QPoint, QPointF, Qt, QSettings, QSize, QEvent
+from PySide6.QtCore import QPoint, QPointF, Qt, QRect, QSettings, QSize, QEvent
 from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette, QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
@@ -386,6 +386,7 @@ EXPECTED_SHORTCUTS = {
     "_act_sat_minus": ["Shift+;"],
     "_act_sat_plus": ["Shift+'"],
     "_act_sort": ["Ctrl+Shift+S"],
+    "_act_histo": ["Ctrl+H"],
     "_act_collapse": ["Ctrl+B"],
     "_act_rot_left": ["Ctrl+Left"],
     "_act_rot_right": ["Ctrl+Right"],
@@ -563,6 +564,60 @@ def test_cancel_with_empty_queue_finishes_and_hides(qapp, tmp_path, monkeypatch)
     assert _wait(lambda: not win._export_running, 30000)
     assert not win._export_bar.isVisible()
     assert not win._export_cancel.isVisible()
+
+
+def test_histogram_matches_numpy_reference():
+    from shutterbox import histogram
+
+    rng = np.random.default_rng(7)
+    frame = rng.integers(0, 256, size=(37, 53, 3), dtype=np.uint8)
+    got = histogram.rgb_counts(frame)
+    for c in range(3):
+        want, _ = np.histogram(frame[:, :, c].ravel(), bins=64, range=(0, 256))
+        assert np.array_equal(got[c], want), f"channel {c}"
+    big = rng.integers(0, 256, size=(400, 400, 3), dtype=np.uint8)
+    got_big = histogram.rgb_counts(big)
+    assert all(
+        got_big[c].sum() <= histogram.MAX_SAMPLES for c in range(3)
+    ), "subsampling cap is per pixel, not per channel"
+
+
+def _img_bytes(img):
+    return bytes(img.convertToFormat(QImage.Format_RGB32).constBits())
+
+
+def test_histogram_overlay_pins_bottom_right(qapp, tmp_path):
+    from shutterbox.preview import HIST_H, HIST_MARGIN, HIST_W
+
+    win = _window3(qapp, tmp_path)
+    prev = win._preview
+
+    def corner():
+        vp = prev.viewport()
+        rect = QRect(
+            vp.width() - HIST_MARGIN - HIST_W,
+            vp.height() - HIST_MARGIN - HIST_H,
+            HIST_W,
+            HIST_H,
+        )
+        return _img_bytes(vp.grab().toImage().copy(rect))
+
+    win._act_histo.setChecked(True)
+    QApplication.processEvents()
+    on = corner()
+    win._act_histo.setChecked(False)
+    QApplication.processEvents()
+    off = corner()
+    assert on != off, "histogram overlay not drawn when enabled"
+    # the panel stays pinned to the view corner after a zoom change
+    prev.set_zoom_100()
+    QApplication.processEvents()
+    win._act_histo.setChecked(True)
+    QApplication.processEvents()
+    on_zoom = corner()
+    win._act_histo.setChecked(False)
+    QApplication.processEvents()
+    assert on_zoom != corner()
 
 
 def test_sort_setting_parses_ini_strings(qapp):
