@@ -2,10 +2,11 @@
 
 A quick, non-destructive editor for JPEG photo libraries: open a folder,
 fix exposure / white balance / tint with slider-step precision, neutralise
-casts by clicking a patch, and export upright JPEGs or HEICs with the
-original metadata carried over. Nothing is ever written into the source
-files: every edit lives in a small sidecar JSON next to the JPEG, and
-export renders a copy.
+casts with a patch click or one-key auto white balance, hold Space to
+compare against the unedited render, batch edits and exports across a
+selection, and export upright JPEGs or HEICs with the original metadata
+carried over. Nothing is ever written into the source files: every edit
+lives in a small sidecar JSON next to the JPEG, and export renders a copy.
 
 Built with PySide6 (Qt) + NumPy + Pillow/pillow-heif; metadata handling
 via `exiftool`.
@@ -31,89 +32,208 @@ Headless / CI runs use `QT_QPA_PLATFORM=offscreen`.
 
 ## Workflow
 
-1. **Open folder…** — scans the directory (root only, `.jpg`/`.jpeg`,
-   case-insensitive, hidden files skipped) in natural order; the folder is
-   remembered in QSettings.
-2. **Edit** — toolbar readouts with ± buttons:
-   - exposure ±⅓ EV (range ±5 EV),
-   - temperature ±200 K (2000–10000 K, default 5600 K; higher K = warmer),
-   - tint ±10 (−150…+150; > 0 magenta, < 0 green).
-   Every commit writes the sidecar and moves one undo snapshot.
-3. **Picker** (`P`, or the toolbar button) — crosshair mode; click a
-   neutral-ish patch: a 5×5 sample from the full-resolution linear buffer
-   is solved for (temperature, tint) in one undo step, the status bar shows
-   the sampled patch swatch and the new values. `Esc` cancels. Below 100%
-   zoom the status reminds you to zoom in for precise sampling.
-4. **Undo / Redo** — `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y`, toolbar. Stacks
-   are per image and session-only, seeded with the sidecar state at open
-   (undo never crosses into an earlier session). *Reset edits* returns to
-   defaults as one step.
-5. **Copy / Paste edits** — copy stores the current edits in session state;
-   paste applies them to every selected image (or the current one when
-   nothing is selected), also from the list's context menu.
-6. **Delete** (`Delete` or the toolbar button) — moves each selected JPEG
-   *and its sidecar* to the freedesktop trash (`~/.local/share/Trash`);
-   HEIC siblings are never touched. With nothing selected and nothing open
-   the action is a no-op with a status message.
-7. **Export** (`Ctrl+E`) — dialog: JPEG/HEIC (quality defaults 90/50),
-   optional downscale to a largest-side cap (presets Original/6000/4096/
-   2048/1024/custom, never upscales), destination folder (remembered;
-   defaults to `<photo-dir>/exports/`). The image is rendered full-res
-   with the edits, orientation baked upright, metadata carried from the
-   source via exiftool (including MakerNotes), and the file mtime is set
-   from the EXIF capture time. Exporting into the scanned folder refreshes
-   the list and notes the added file. Name collisions get `-2`, `-3`, …
+The menu bar (File / Edit / Adjust / View / Help) shares every QAction
+with the toolbar, so every path below has exactly one implementation.
 
-### Keys
+1. **File → Open folder…** (`Ctrl+O`) — scans the directory (root only,
+   `.jpg`/`.jpeg`, case-insensitive, hidden files skipped). The folder is
+   remembered in QSettings. Sorting defaults to capture time (one batched
+   `exiftool` call; tag-less files last); **View → Sort by filename**
+   (`Ctrl+Shift+S`) switches to natural filename order.
+2. **File → Export current…** (`Ctrl+E`) and **File → Export selected…**
+   (`Ctrl+Shift+E`) — dialog: JPEG/HEIC (quality defaults 90/50), optional
+   downscale to a largest-side cap (presets Original/6000/4096/2048/1024/
+   custom, never upscales), destination folder (remembered; defaults to
+   `<photo-dir>/exports/`). The dialog title carries the image count for
+   batch exports. The image is rendered full-res with the edits,
+   orientation baked upright, metadata carried from the source via exiftool
+   (including MakerNotes), and the file mtime is set from the EXIF capture
+   time. Name collisions get `-2`, `-3`, … Exporting into the scanned
+   folder refreshes the list and keeps the current image.
+   Export-selected runs on a dedicated thread pool (max 8 concurrent
+   files): pre-checks (exiftool present, destination writable) abort before
+   the first write, the status bar shows `Exporting n/N` in list selection
+   order, per-file failures are collected and a summary dialog lists the
+   count and the first error; export actions stay disabled for the whole
+   job.
+3. **Edit menu** — Undo / Redo; then Reset edits (`Ctrl+Shift+R`), Copy
+   edits (`Ctrl+C`), Paste edits (`Ctrl+V`), Apply edits to selected…
+   (`Ctrl+Shift+V`); then Rotate left / Rotate right (`Ctrl+Left` /
+   `Ctrl+Right`); then Delete to trash (`Del`).
+   - **Reset edits** clears the whole selection (or the current image
+     alone) to default edits, one undo entry and one sidecar write per
+     target. Rotation lives in the EXIF tag and is never reset.
+   - **Apply edits to selected…** pushes the current image's edits onto
+     every *other* selected image, one undo entry and one sidecar write per
+     target. Also in the list's context menu.
+   - **Copy / Paste edits** — copy stores the current edits in session
+     state; paste applies them to every selected image (or the current one
+     when nothing is selected).
+   - **Rotate** composes the EXIF Orientation tag through exiftool
+     (`-Orientation#=` spelling); pixels are untouched, the preview reloads
+     under the new tag and the thumbnail is re-fetched. A read-only
+     destination reports on the status bar and changes nothing.
+   - **Delete** moves each selected JPEG *and its sidecar* to the
+     freedesktop trash (`~/.local/share/Trash`); HEIC siblings are never
+     touched.
+4. **Adjust menu** — exposure ±⅓ EV, temperature ±200 K steps on the 250 K
+   grid, tint ±10, contrast ±10, shadows ±10, and **Auto white balance**
+   (`A`): analyses the default-edits proxy frame (saturation-filtered,
+   top-spread subset), stores the gains as one undo step, and reports the
+   kept-pixel count on the status bar. A frame with no surviving pixels
+   reports and changes nothing.
+5. **View menu** — previous / next image (`Left` / `Right`), zoom out /
+   fit / 1:1 / zoom in (`Ctrl+-`, `Ctrl+0`, `Ctrl+1`, `Ctrl+=`), sort
+   toggle, and collapse / expand the list (`Ctrl+B`).
+6. **Help → About** — build and attribution notice.
+
+Toolbar, left to right: collapse list, open folder, export, export
+selected, undo, redo, reset, picker, exposure cluster, temperature
+cluster, tint cluster, contrast cluster, shadows cluster, rotate left,
+rotate right, delete; zoom cluster at the right end.
+
+### Comparing (hold-to-compare)
+
+Holding **Space** shows the current image rendered at default edits;
+releasing restores the edited render. The default render is computed once
+per loaded image and cached. The gesture owns Space app-wide (a focused
+toolbar button is never activated by it), except inside text fields and
+while a modal dialog is open.
+
+### Info bar
+
+A permanent status-bar widget shows
+`Model · WB · time · f/ · ISO · mm · KB` for the open image, missing tags
+as `–`. The white-balance slot resolves as: an EXIF ColorTemperature tag
+first; else the mode string with a nominal K appended when the mode maps
+onto the table below; `Auto` shows the mode with no K. The tooltip mirrors
+the line.
+
+## Keys
 
 | Key | Action |
 | --- | --- |
+| `Ctrl+O` | open folder |
+| `Ctrl+E` | export current |
+| `Ctrl+Shift+E` | export selected |
+| `Ctrl+Q` | quit |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | undo / redo |
+| `Ctrl+Shift+R` | reset edits |
+| `Ctrl+C` / `Ctrl+V` | copy / paste edits |
+| `Ctrl+Shift+V` | apply edits to selected |
+| `Del` | delete selection to trash |
+| `Ctrl+Left` / `Ctrl+Right` | rotate left / right |
+| `A` | auto white balance |
 | `P` | toggle picker |
 | `Esc` | cancel picker |
-| `Delete` | delete selection to trash |
-| `Ctrl+E` | export |
-| `1` / `0` / `F` | 100% / fit zoom |
-| double-click | toggle fit ↔ 1:1 |
-| wheel | zoom at cursor (×1.25 per notch) |
-| drag | pan |
-| `Ctrl+B` | collapse/expand the image list |
+| `-` / `=` | exposure − / + ⅓ EV |
+| `,` / `.` | temperature − / + 200 K |
+| `[` / `]` | tint − / + 10 |
+| `;` / `'` | contrast − / + 10 |
+| `Alt+Up` / `Alt+Down` | shadows − / + 10 |
+| `Left` / `Right` | previous / next image |
+| `Ctrl+-` / `Ctrl+0` / `Ctrl+1` / `Ctrl+=` | zoom out / fit / 1:1 / zoom in |
+| `Ctrl+Shift+S` | sort by filename |
+| `Ctrl+B` | collapse / expand the list |
+| `Space` (hold) | compare against default edits |
+| `1` / `0` / `F` (in preview) | 100% / fit zoom |
+| double-click (in preview) | toggle fit ↔ 1:1 |
+| wheel / drag (in preview) | zoom at cursor / pan |
 
 ## Sidecar schema
 
-`<photo>.jpg` → `<photo>.json` next to it, written atomically on every
-edit:
+`<photo>.jpg` → `<photo>.json` next to it, written atomically (tmp +
+`os.replace`) on every edit. Schema v2 (Rev 5):
 
 ```json
 {
-  "version": 1,
-  "edits": {
-    "exposure_ev": 0.0,
-    "temperature_k": 5600,
-    "tint": 0
-  }
+  "version": 2,
+  "exposure_ev": 0.0,
+  "wb_gain": [1.0, 1.0, 1.0],
+  "contrast": 0,
+  "shadows": 0
 }
 ```
 
-- Values are always on the slider grid (snapped, not clamped): exposure in
-  ⅓ EV steps, temperature in 200 K steps, tint in 10 steps.
+- Gains are the source of truth; temperature and tint are derived from
+  them. Values are on the slider grid after a step (snap-then-step), but
+  picker and auto-WB may store exact off-manifold gains.
+- v1 sidecars are neither migrated nor deleted: on load a v1 file is
+  ignored (defaults, no warning) and the first new edit overwrites the
+  path with v2.
 - A corrupt sidecar is renamed to `<photo>.json.corrupt` once and defaults
   are used with a status-bar warning.
-- Unknown `edits` keys are ignored; an unknown *newer* `version` warns and
-  uses defaults (the file is left intact).
 
-## Preview
+## Preview and memory
 
-Two rendering tiers (Probe 3 budget): a ≤1600 px proxy is re-rendered
-synchronously on every edit commit (< 100 ms on 24 MP sources), while the
-full-resolution render is debounced (250 ms) on a worker thread. Zoom is
-bilinear off 1:1 and pixel-exact at 1:1 with integer-pan snapping.
+Two rendering tiers: a ≤1600 px proxy is re-rendered synchronously on
+every edit commit (< 100 ms on 24 MP sources), while the full-resolution
+render is debounced (250 ms) on a worker thread. Zoom is bilinear off 1:1
+and pixel-exact at 1:1, from 1% to 400%.
+
+Memory notes:
+
+- The open image's full-resolution linear float32 buffer is the largest
+  single allocation (≈288 MB for 24 MP); one is held at a time and
+  replaced on image switch.
+- Thumbnails keep a 96-image decode LRU.
+- Auto white balance analyses a proxy frame downsampled to ≤512 px.
+- Hold-to-compare caches one extra proxy-sized pixmap per loaded image.
+- Export-selected runs up to 8 concurrent full-resolution renders; each
+  holds one temporary array, and the pool is wound down on window close.
+
+## White-balance nominal map
+
+Source: **Nikon D5600 reference manual**, Color Temperature section; Nikon
+states all values are approximate. The mode enums were verified against
+this machine's exiftool: tag 41987 (new EXIF) uses 0 = Auto, 1 = Manual;
+the classic tag 4198 uses the scene enum below.
+
+| Mode | Nominal K |
+| --- | --- |
+| sodium vapour | 2700 |
+| incandescent | 3000 |
+| white fluorescent | 3700 |
+| cool white | 4200 |
+| day white | 5000 |
+| direct sunlight | 5200 |
+| flash | 5400 |
+| cloudy | 6000 |
+| daylight fluorescent | 6500 |
+| mercury vapour | 7200 |
+| shade | 8000 |
+
+## Constants
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `EV_MIN, EV_MAX` | −5.0, 5.0 EV | exposure range |
+| `EV_STEP` | ⅓ EV | exposure step |
+| `K_MIN, K_MAX, K_STEP` | 1750, 100000, 250 K | temperature grid (1750 K floor: 0 fold-backs measured) |
+| `K_DEFAULT` | 5500 K | default temperature, exactly on grid |
+| `TINT_MIN, TINT_MAX, TINT_STEP` | −150, 150, 10 | tint range / step (>0 magenta) |
+| `TINT_GREEN_SCALE` | 0.002 | green gain per tint unit |
+| `CONTRAST_SLOPE_MAX` | 0.5 | S-curve slope parameter at strength 100 |
+| `SHADOWS_MASK_EXP` | 2 | darks mask exponent |
+| `SHADOWS_GAIN_MAX` | 1.0 | max lift at pure darks, strength 100 |
+| `TONE_LUT_SIZE` | 4096 | tone-curve LUT resolution |
+| `CONTRAST_STEP, SHADOWS_STEP` | 10 | slider / key step |
+| `STRENGTH_MIN, STRENGTH_MAX` | −100, 100 | contrast / shadows range |
+| `PROXY_MAX` | 1600 px | proxy long edge (plan ceiling 2048) |
+| `ZOOM_MIN, ZOOM_MAX` | 0.01, 4.0 | zoom range |
+| `DEBOUNCE_MS` | 250 ms | full-res render debounce |
+| `_LRU_CAP` | 96 | decoded-thumbnail LRU |
+| export pool cap | 8 | concurrent export-selected files |
+| `SAT_HI, SAT_LO` | 210, 15 (sRGB) | auto-WB clip / crush filter bounds |
+| `DOWNSAMPLE_CAP` | 512 px | auto-WB analysis frame cap |
+| `KEEP_FRACTION` | 0.10 | top spread fraction used for the gain solve |
+| `BLEND` | 1.0 | 1 = pure inverse of subset mean |
 
 ## Icons
 
 Toolbar glyphs are vendored from **Tabler Icons** (outline style, MIT
-license), 16 SVGs, see `shutterbox/icons/ATTRIBUTION` for the full
-notice and file list.
+license), 22 SVGs, see `shutterbox/icons/ATTRIBUTION` for the full notice
+and file list.
 
 ## Known limitations
 
@@ -127,9 +247,8 @@ notice and file list.
 - **HEIC metadata** is carried by an exiftool second pass over the encoded
   file (EXIF + MakerNotes verified present in exports); anything the pass
   cannot express in HEIC is lost. Note: this exiftool build misinterprets
-  `-Orientation=1` (it writes 3), so the metadata pass uses the numeric
-  spelling `-Orientation#=1`.
-- **No batch export** yet: export acts on the current image only.
+  `-Orientation=1` (it writes 3), so all orientation writes use the
+  numeric spelling `-Orientation#=`.
 - The interaction proxy is capped at 1600 px (plan ceiling 2048) to keep
   synchronous re-render inside the < 100 ms budget.
 

@@ -15,6 +15,7 @@ from PIL import Image
 from PySide6.QtWidgets import QApplication, QDialog
 from PySide6.QtCore import QSettings, Qt
 
+from shutterbox import exifinfo
 from shutterbox import exporter
 from shutterbox.exportdialog import ExportDialog
 from shutterbox.mainwindow import MainWindow
@@ -833,3 +834,112 @@ def test_space_ignored_while_modal_dialog_open(qapp):
     dlg.close()
     QApplication.processEvents()
     assert QApplication.activeModalWidget() is None
+
+
+# -- stage 6: hardening sweep ------------------------------------------------------
+def test_rotate_in_readonly_dir_reports_and_changes_nothing(qapp):
+    import stat
+
+    win, d = _window_with(qapp, {"a.jpg": (80, 60, None)})
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None)
+    before = (d / "a.jpg").read_bytes()
+    d.chmod(0o555)  # exiftool cannot create its temp file here
+    try:
+        win._act_rot_right.trigger()
+        QApplication.processEvents()
+        assert (d / "a.jpg").read_bytes() == before
+        msg = win.statusBar().currentMessage()
+        assert msg and "rotate" in msg.lower()
+    finally:
+        d.chmod(stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+
+
+def test_corrupt_exif_info_bar_falls_back_to_dashes(qapp):
+    win, d = _window_with(qapp, {"a.jpg": (80, 60, None)})
+    raw = bytearray((d / "a.jpg").read_bytes())
+    raw[5:40] = b"\xaa" * 35  # scramble past the SOI into the markers
+    (d / "a.jpg").write_bytes(bytes(raw))
+    win.open_directory(d)
+    win._list.wait_for_thumbs(30000)
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None)
+    QApplication.processEvents()
+    text = win._lbl_info.text()
+    assert text
+    assert all(slot == exifinfo.MISSING for slot in text.split(" · ")[:-1])
+
+
+def test_space_with_no_image_open_is_a_noop(qapp):
+    from PySide6.QtCore import QEvent, QCoreApplication
+    from PySide6.QtGui import QKeyEvent
+
+    win = MainWindow()
+    win.show()
+    QApplication.processEvents()
+    assert win._path is None
+    QCoreApplication.postEvent(
+        win._preview, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    )
+    QApplication.processEvents()
+    assert not win._compare_active
+    assert win._preview._compare_pixmap is None
+
+
+def test_pool_shutdown_mid_job_winds_down(qapp, tmp_path, monkeypatch):
+    import threading
+
+    win, d = _window_with(qapp, {"a.jpg": (40, 30, None), "b.jpg": (40, 30, None)})
+    _capture_summaries(win)
+    dst = tmp_path / "out"
+    release = threading.Event()
+
+    def blocking_export(src, **opts):
+        for _ in range(200):
+            if release.wait(0.05):
+                break
+            sig = getattr(win, "_export_batch_signals", None)
+            if sig is not None and getattr(sig, "cancelled", False):
+                raise RuntimeError("cancelled")
+        return Path(opts["dst_dir"]) / Path(src).name
+
+    monkeypatch.setattr(exporter, "export", blocking_export)
+    win._start_export_selected([str(d / "a.jpg"), str(d / "b.jpg")], _opts(dst))
+    QApplication.processEvents()
+    win.close()  # must wind the pool down, not hang or crash
+    QApplication.processEvents()
+    release.set()
+    QApplication.processEvents()
+    assert not win._export_running
+
+
+def test_space_with_list_focused_compares_without_scrolling(qapp):
+    from PySide6.QtCore import QEvent, QCoreApplication
+    from PySide6.QtGui import QKeyEvent
+
+    win, d = _window_with(
+        qapp, {f"{i}.jpg": (200, 150, (255, 80, 60)) for i in range(30)}
+    )
+    win._list.select_row(0)
+    _wait(
+        lambda: win._path is not None
+        and win._preview.analysis_frame() is not None
+    )
+    win._act_ev_plus.trigger()
+    QApplication.processEvents()
+    win._list.setFocus()
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is win._list
+    bar = win._list.verticalScrollBar()
+    before = bar.value()
+    QCoreApplication.postEvent(
+        win._list, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    )
+    QApplication.processEvents()
+    assert win._compare_active  # the gesture owns Space even here
+    assert bar.value() == before  # and the list did not page down
+    QCoreApplication.postEvent(
+        win._list, QKeyEvent(QEvent.KeyRelease, Qt.Key_Space, Qt.NoModifier)
+    )
+    QApplication.processEvents()
+    assert not win._compare_active

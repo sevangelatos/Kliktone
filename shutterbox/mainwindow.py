@@ -100,6 +100,9 @@ class _ExportFileJob(QRunnable):
         self._signals = signals
 
     def run(self) -> None:
+        if getattr(self._signals, "cancelled", False):
+            self._signals.file_failed.emit(self._index, self._src, "cancelled")
+            return
         try:
             out = exporter.export(
                 self._src,
@@ -474,12 +477,26 @@ class MainWindow(QMainWindow):
         for act, icon_name in self._icon_actions:
             act.setIcon(icon(icon_name))
 
+    def closeEvent(self, event) -> None:
+        # decision 17: let in-flight export jobs wind down before the pool
+        # (and its threads) die with the window
+        sig = self._export_batch_signals
+        if sig is not None:
+            sig.cancelled = True
+        self._export_pool.waitForDone(5000)
+        super().closeEvent(event)
+
     def _update_info_bar(self) -> None:
         if self._path is None:
             self._lbl_info.setText("")
             self._lbl_info.setToolTip("")
             return
-        text = exifinfo.info_text(exifinfo.info_slots(self._path))
+        try:
+            slots = exifinfo.info_slots(self._path)
+        except Exception:
+            # corrupt or unreadable EXIF must not take the window down
+            slots = [exifinfo.MISSING] * 7
+        text = exifinfo.info_text(slots)
         self._lbl_info.setText(text)
         self._lbl_info.setToolTip(text)
 
@@ -822,10 +839,11 @@ class MainWindow(QMainWindow):
                 if isinstance(fw, (QLineEdit, QAbstractSpinBox)):
                     return False  # the widget types a space
                 # the ApplicationShortcut above is the primary path on a real
-                # platform; this branch also covers synthetic key events. Not
-                # consumed: the shortcut map sees the event too and
-                # _compare_start is idempotent.
+                # platform; this branch also covers synthetic key events. The
+                # press is consumed only once the gesture took over, so a
+                # focused list does not page-down underneath the compare.
                 self._compare_start()
+                return self._compare_active
             elif self._compare_active:
                 self._compare_stop()
                 return True
