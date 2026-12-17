@@ -478,11 +478,16 @@ class MainWindow(QMainWindow):
             act.setIcon(icon(icon_name))
 
     def closeEvent(self, event) -> None:
+        # Rev 6 decision 6: cancel every job source, then drain the pools
+        # (bounded) before the window — and its threads — die with it.
+        self._list.shutdown()
+        self._preview.shutdown()
         # decision 17: let in-flight export jobs wind down before the pool
-        # (and its threads) die with the window
         sig = self._export_batch_signals
         if sig is not None:
             sig.cancelled = True
+        self._list.drain(5000)
+        QThreadPool.globalInstance().waitForDone(5000)
         self._export_pool.waitForDone(5000)
         super().closeEvent(event)
 
@@ -643,7 +648,7 @@ class MainWindow(QMainWindow):
     def _toggle_sort(self, checked: bool) -> None:
         QSettings().setValue(SORT_BY_FILENAME_KEY, checked)
         if self._scan_dir is not None:
-            self.open_directory(self._scan_dir)
+            self._list.reapply_sort()
 
     def _about(self) -> None:
         QMessageBox.about(

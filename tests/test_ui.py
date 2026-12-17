@@ -31,22 +31,6 @@ from shutterbox.sidecar import load as load_sidecar
 from shutterbox.sidecar import save as save_sidecar
 
 
-@pytest.fixture(scope="module")
-def qapp(tmp_path_factory):
-    app = QApplication.instance() or QApplication([])
-    app.setOrganizationName("ShutterboxTests")
-    app.setApplicationName("shutterbox-tests")
-    QSettings.setPath(
-        QSettings.IniFormat, QSettings.UserScope, str(tmp_path_factory.mktemp("qsettings"))
-    )
-    # QSettings() defaults to NativeFormat on this platform; without this
-    # the tests would read/write the real ~/.config instead of the sandbox
-    QSettings.setPath(
-        QSettings.NativeFormat, QSettings.UserScope, str(tmp_path_factory.mktemp("qsettings"))
-    )
-    yield app
-
-
 def _wait(cond, timeout_s: float = 10.0) -> bool:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -570,6 +554,12 @@ def test_sort_capture_time_default_and_toggle(qapp, tmp_path):
     _write_capture_jpeg(tmp_path / "d.jpg", "2021:01:01 10:00:00")  # tie on time
     lst = ImageList()
     assert lst.open_directory(tmp_path) == 4
+    # Rev 6: capture-time keys arrive on a worker; the list shows filename
+    # order first and reshuffles once the batch lands
+    capture_order = ["b.jpg", "a.jpg", "d.jpg", "c.jpg"]
+    assert _wait(
+        lambda: [lst.item(i).text() for i in range(lst.count())] == capture_order
+    ), "capture-time reshuffle never landed"
     names = [lst.item(i).text() for i in range(lst.count())]
     # equal timestamps tie-break on natural filename: a before d
     assert names == ["b.jpg", "a.jpg", "d.jpg", "c.jpg"]
@@ -649,6 +639,31 @@ def _rect_jpeg(path, w: int, h: int) -> Path:
     return path
 
 
+def test_stale_thumb_decode_is_dropped(qapp, tmp_path):
+    """Rev 6: a thumb job in flight while the file rotates must not re-cache
+    the pre-rotation image once the invalidation bump lands."""
+    p = _rect_jpeg(tmp_path / "a.jpg", 200, 100)
+    win = MainWindow()
+    win.show()
+    win.open_directory(tmp_path)
+    win._list.wait_for_thumbs(30000)
+    QApplication.processEvents()
+    ep = win._list._thumb_epoch.get(str(p), 0)
+    stale = QImage(200, 100, QImage.Format_RGB888)
+    stale.fill(QColor(255, 0, 0))
+    win._list.invalidate_thumb(str(p))  # file rotates under the in-flight job
+    win._list._on_thumb(str(p), stale, ep)  # its emit arrives after the bump
+    QApplication.processEvents()
+    assert str(p) not in win._list._cache, "stale decode re-cached old bytes"
+    fresh = QImage(100, 200, QImage.Format_RGB888)
+    fresh.fill(QColor(0, 255, 0))
+    win._list._on_thumb(str(p), fresh, ep + 1)
+    QApplication.processEvents()
+    thumb = win._list._cache.get(str(p))
+    assert thumb is not None and thumb.height() > thumb.width()
+    win.close()
+
+
 def test_rotate_reloads_preview_and_refreshes_thumb(qapp, tmp_path):
     from shutterbox import rotate as rot_mod
 
@@ -664,8 +679,11 @@ def test_rotate_reloads_preview_and_refreshes_thumb(qapp, tmp_path):
     assert str(p) in win._list._cache
     win._act_rot_right.trigger()
     QApplication.processEvents()
-    # the row's cache entry is dropped by the rotation, not kept stale
-    assert str(p) not in win._list._cache
+    # the row's cache entry is dropped by the rotation, not kept stale: a
+    # thumb present here (the pump may already re-decoded it) must be the
+    # new orientation, never the pre-rotation one
+    thumb0 = win._list._cache.get(str(p))
+    assert thumb0 is None or thumb0.height() > thumb0.width()
     assert rot_mod.current_orientation(p) == 6
     assert win._list.wait_for_thumbs(30000)
     assert _wait(

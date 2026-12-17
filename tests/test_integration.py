@@ -617,7 +617,11 @@ def test_export_live_three_files_metadata_and_orientation_baked(qapp, tmp_path):
     targets = win._list.selected_paths()
     dst = tmp_path / "out"
     win._start_export_selected(targets, _opts(dst))
-    assert _wait(lambda: win._export_progress == (3, 3))
+    assert _wait(lambda: win._export_progress == (3, 3)), (
+        f"export stalled: progress={win._export_progress} "
+        f"history={win._export_progress_history} "
+        f"running={win._export_running} agg={win._export_agg}"
+    )
     assert _wait(lambda: not win._export_running)
     assert summaries[0]["failures"] == []
     for s in srcs:

@@ -2,9 +2,14 @@
 
 The list is non-recursive, case-insensitive on ``.jpg``/``.jpeg``, skips
 hidden files, and sorts naturally (DSC_9779 < DSC_9780 < DSC_10000).
-Thumbnails load asynchronously on the global QThreadPool with an LRU cache;
-the list is usable (names only) before thumbnails arrive. Items whose sidecar
-differs from default edits get a small corner dot.
+
+Thumbnails are viewport-driven (Rev 6 decision 4): a dedicated 4-thread pool
+decodes only the rows visible plus a margin, capped at THUMB_PUMP_CAP jobs in
+flight, refilled debounced on scroll/resize and topped up on a timer. The
+capture-time order (decision 24) is fetched on a worker; the list shows
+filename order first and reshuffles once the keys land, preserving the
+current image and selection by path. Items whose sidecar differs from default
+edits get a small corner dot.
 """
 
 from __future__ import annotations
@@ -14,7 +19,18 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
-from PySide6.QtCore import QObject, QRunnable, QSize, QSettings, Qt, QThreadPool, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QPoint,
+    QRunnable,
+    QSize,
+    QSettings,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QListView
 
@@ -24,6 +40,11 @@ from .sorting import natural_key
 
 THUMB_PX = 128
 _LRU_CAP = 96
+_THUMB_THREADS = 4  # Rev 6 decision 4: background thumbnail pool size
+_THUMB_PUMP_CAP = 24  # in-flight + queued jobs the viewport pump keeps
+_MARGIN_SCREENS = 2  # rows of margin beyond the visible span
+REFILL_DEBOUNCE_MS = 150
+TOPUP_MS = 250
 _MARKER_COLOR = QColor(255, 140, 0)
 _JPEG_SUFFIXES = {".jpg", ".jpeg"}
 SORT_BY_FILENAME_KEY = "ui/sort_by_filename"
@@ -44,19 +65,27 @@ def sort_by_filename_enabled() -> bool:
 
 
 class _Signals(QObject):
-    thumb = Signal(str, object)  # path, QImage | None
+    thumb = Signal(str, object, int)  # path, QImage | None, decode epoch
+    keys = Signal(int, object)  # fetch gen, dict path->time | None
     status = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cancelled = False  # set at shutdown so jobs skip work and emits
 
 
 class _ThumbJob(QRunnable):
     """Decode one JPEG to a thumbnail QImage (draft mode for speed)."""
 
-    def __init__(self, path: Path, signals: _Signals) -> None:
+    def __init__(self, path: Path, epoch: int, signals: _Signals) -> None:
         super().__init__()
         self._path = path
+        self._epoch = epoch
         self._signals = signals
 
     def run(self) -> None:
+        if self._signals.cancelled:
+            return
         img: QImage | None = None
         try:
             with Image.open(self._path) as im:
@@ -68,7 +97,34 @@ class _ThumbJob(QRunnable):
                 img = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()
         except Exception:
             img = None
-        self._signals.thumb.emit(str(self._path), img)
+        try:
+            self._signals.thumb.emit(str(self._path), img, self._epoch)
+        except RuntimeError:
+            pass  # widget gone at shutdown; worker must not raise
+
+
+class _KeyJob(QRunnable):
+    """Batched exiftool capture-time fetch off the UI thread (Rev 6)."""
+
+    def __init__(self, paths: list[Path], gen: int, signals: _Signals) -> None:
+        super().__init__()
+        self._paths = paths
+        self._gen = gen
+        self._signals = signals
+
+    def run(self) -> None:
+        if self._signals.cancelled:
+            return
+        data: object = None
+        try:
+            times = exporter.capture_times_batch(self._paths)
+            data = {str(p): t for p, t in zip(self._paths, times)}
+        except Exception:
+            data = None
+        try:
+            self._signals.keys.emit(self._gen, data)
+        except RuntimeError:
+            pass  # widget gone at shutdown; worker must not raise
 
 
 class ImageList(QListWidget):
@@ -87,9 +143,27 @@ class ImageList(QListWidget):
         self.setUniformItemSizes(False)
         self._signals = _Signals()
         self._signals.thumb.connect(self._on_thumb)
+        self._signals.keys.connect(self._on_keys)
         self._cache: OrderedDict[str, QImage] = OrderedDict()
         self._edited: set[str] = set()
         self._dir: Path | None = None
+        self._by_path: dict[str, QListWidgetItem] = {}
+        self._pending: set[str] = set()  # queued or running thumb jobs
+        self._thumb_epoch: dict[str, int] = {}  # bumps drop stale in-flight decodes
+        self._cap_keys: dict[str, float | None] = {}
+        self._key_gen = 0
+        # dedicated pool: never shares threads with decode/full-res jobs
+        self._pool = QThreadPool(self)
+        self._pool.setMaxThreadCount(_THUMB_THREADS)
+        self._refill_timer = QTimer(self)
+        self._refill_timer.setSingleShot(True)
+        self._refill_timer.setInterval(REFILL_DEBOUNCE_MS)
+        self._refill_timer.timeout.connect(self._refill_thumbs)
+        self._topup_timer = QTimer(self)
+        self._topup_timer.setInterval(TOPUP_MS)
+        self._topup_timer.timeout.connect(self._topup)
+        self._topup_timer.start()
+        self.viewport().installEventFilter(self)
 
     # -- scanning -----------------------------------------------------------
     def open_directory(self, directory: str | Path) -> int:
@@ -97,6 +171,8 @@ class ImageList(QListWidget):
         self.clear()
         self._cache.clear()
         self._edited.clear()
+        self._cap_keys.clear()  # keys are per-directory; never carry over
+        self._thumb_epoch.clear()
         self._dir = Path(directory)
         paths = [
             p
@@ -105,79 +181,185 @@ class ImageList(QListWidget):
             and p.suffix.lower() in _JPEG_SUFFIXES
             and not p.name.startswith(".")
         ]
-        paths.sort(key=self._sort_key(paths))
+        # filename order first: the capture-time keys are a worker round
+        # trip (Rev 6 decision 1), never a blocker for the window
+        paths.sort(key=lambda p: natural_key(p.name))
         for p in paths:
             item = QListWidgetItem(p.name)
             item.setData(Qt.UserRole, str(p))
             item.setToolTip(str(p))
+            self._by_path[str(p)] = item
             self.addItem(item)
             edits, _warn = load_sidecar(p)
             if not edits.is_default():
                 self._edited.add(str(p))
-            self._start_thumb(p)
+        self._start_key_fetch()
+        self._refill_thumbs()
         return len(paths)
 
-    def _sort_key(self, paths: list[Path]):
-        """Sort function for the scan (plan decision 23).
-
-        Default order is capture time: DateTimeOriginal ascending, files
-        without the tag grouped last in natural filename order, equal
-        timestamps tie-break on natural filename. Times come from ONE
-        batched exiftool call (never one subprocess per file); with the
-        filename toggle on, or exiftool unavailable, the order is Rev 4's
-        natural sort and the fallback is reported on the status signal.
-        """
+    def _start_key_fetch(self) -> None:
+        """Fetch capture-time keys on a worker; filename order stays until
+        the batch lands, then the list reshuffles in place."""
+        self._key_gen += 1
+        gen = self._key_gen
         if sort_by_filename_enabled():
-            return lambda p: natural_key(p.name)
+            return
         if not exporter.exiftool_available():
             self.status.emit("exiftool unavailable; sorted by filename")
-            return lambda p: natural_key(p.name)
-        try:
-            times = exporter.capture_times_batch(paths)
-        except Exception:
+            return
+        self.status.emit("reading capture times…")
+        paths = [Path(self.path_of(r)) for r in range(self.count())]
+        QThreadPool.globalInstance().start(_KeyJob(paths, gen, self._signals))
+
+    def _on_keys(self, gen: int, data: object) -> None:
+        if gen != self._key_gen:
+            return
+        if data is None:
             self.status.emit("capture times unavailable; sorted by filename")
-            return lambda p: natural_key(p.name)
-        index = {p: i for i, p in enumerate(paths)}
+            return
+        assert isinstance(data, dict)
+        self._cap_keys = data
+        if not sort_by_filename_enabled():
+            self._apply_capture_order()
 
-        def key(p: Path):
-            t = times[index[p]]
-            if t is None:
-                return (1, 0.0, natural_key(p.name))
-            return (0, t, natural_key(p.name))
+    def _capture_key(self, path_str: str):
+        t = self._cap_keys.get(path_str)
+        if t is None:
+            return (1, 0.0, natural_key(Path(path_str).name))
+        return (0, t, natural_key(Path(path_str).name))
 
-        return key
+    def _apply_capture_order(self) -> None:
+        if not self._cap_keys:
+            return
+        self._reorder(self._capture_key)
 
+    def reapply_sort(self) -> None:
+        """Re-sort in memory after the filename toggle changed (no rescan)."""
+        if sort_by_filename_enabled():
+            self._reorder(lambda p: natural_key(Path(p).name))
+            return
+        if self._cap_keys:
+            self._apply_capture_order()
+        else:
+            self._start_key_fetch()
+
+    def _reorder(self, keyfunc) -> None:
+        """Reorder rows by keyfunc(path) keeping current image + selection."""
+        items = [self.item(i) for i in range(self.count())]
+        if not items:
+            return
+        items.sort(key=lambda it: keyfunc(it.data(Qt.UserRole)))
+        paths = [it.data(Qt.UserRole) for it in items]
+        current = [it.data(Qt.UserRole) for it in self.selectedItems()]
+        cur = self.currentItem()
+        cur_path = cur.data(Qt.UserRole) if cur is not None else None
+        while self.count():
+            self.takeItem(0)
+        for p in paths:
+            self.addItem(self._by_path[p])
+        # current first: setCurrentItem syncs the selection model and can drop
+        # rows selected before it, so the selection restore comes last
+        if cur_path is not None:
+            self.setCurrentItem(self._by_path[cur_path])
+        for p in current:
+            self._by_path[p].setSelected(True)
+
+    # -- thumbnail pump (Rev 6 decision 4) ------------------------------------
     def wait_for_thumbs(self, ms: int = 10000) -> bool:
-        return QThreadPool.globalInstance().waitForDone(ms)
+        """Block until the thumbnail pool is idle (tests, shutdown gates)."""
+        return self._pool.waitForDone(ms)
 
-    def _start_thumb(self, path: Path) -> None:
-        QThreadPool.globalInstance().start(_ThumbJob(path, self._signals))
+    def _schedule_refill(self) -> None:
+        self._refill_timer.start()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is self.viewport() and event.type() in (
+            QEvent.Type.Scroll,
+            QEvent.Type.ScrollPrepare,
+            QEvent.Type.Resize,
+        ):
+            self._schedule_refill()
+        return super().eventFilter(obj, event)
+
+    def _visible_span(self) -> tuple[int, int] | None:
+        vp = self.viewport()
+        if vp.height() <= 0 or self.count() == 0:
+            return None
+        top = self.itemAt(QPoint(2, vp.rect().top()))
+        bottom = self.itemAt(QPoint(2, min(vp.rect().bottom(), vp.height() - 1)))
+        first = self.row(top) if top is not None else 0
+        last = self.row(bottom) if bottom is not None else self.count() - 1
+        return first, min(last, self.count() - 1)
+
+    def _refill_thumbs(self) -> None:
+        span = self._visible_span()
+        if span is None:
+            # hidden or unsized viewport (offscreen tests, collapsed window):
+            # pump the head of the list so nothing starves
+            lo, hi = 0, min(self.count() - 1, _THUMB_PUMP_CAP - 1)
+        else:
+            first, last = span
+            margin = _MARGIN_SCREENS * (last - first + 1)
+            lo = max(0, first - margin)
+            hi = min(self.count() - 1, last + margin)
+        for row in range(lo, hi + 1):
+            if len(self._pending) >= _THUMB_PUMP_CAP:
+                return
+            item = self.item(row)
+            if item is None:
+                continue
+            path_str = item.data(Qt.UserRole)
+            if path_str in self._cache or path_str in self._pending:
+                continue
+            self._pending.add(path_str)
+            self._pool.start(
+                _ThumbJob(
+                    Path(path_str), self._thumb_epoch.get(path_str, 0), self._signals
+                )
+            )
+
+    def _topup(self) -> None:
+        if len(self._pending) < _THUMB_PUMP_CAP:
+            self._refill_thumbs()
+
+    def _queue_thumb(self, path_str: str) -> None:
+        """Queue one thumb outside the viewport pump (rotation, marker miss)."""
+        if path_str in self._cache or path_str in self._pending:
+            return
+        self._pending.add(path_str)
+        self._pool.start(
+            _ThumbJob(Path(path_str), self._thumb_epoch.get(path_str, 0), self._signals)
+        )
 
     def invalidate_thumb(self, path_str: str) -> None:
-        """Drop the cached thumbnail and re-decode it (after a rotation)."""
+        """Drop the cached thumbnail and the in-flight decode of the old
+        bytes (epoch bump); the pump re-decodes it on its next top-up."""
+        self._thumb_epoch[path_str] = self._thumb_epoch.get(path_str, 0) + 1
         self._cache.pop(path_str, None)
         item = self._item_for(path_str)
         if item is None:
             return
         item.setIcon(QIcon())
-        if Path(path_str).exists():
-            self._start_thumb(Path(path_str))
 
     # -- items ----------------------------------------------------------------
     def _item_for(self, path_str: str) -> QListWidgetItem | None:
-        for i in range(self.count()):
-            item = self.item(i)
-            if item.data(Qt.UserRole) == path_str:
-                return item
-        return None
+        return self._by_path.get(path_str)
 
-    def _on_thumb(self, path_str: str, img: object) -> None:
+    def _on_thumb(self, path_str: str, img: object, epoch: int) -> None:
+        self._pending.discard(path_str)
+        if self._thumb_epoch.get(path_str, 0) != epoch:
+            return  # stale decode of pre-rotation bytes: drop on the floor
+        # keep the pool saturated: a freed slot refills immediately instead
+        # of waiting for the next top-up tick
+        if len(self._pending) < _THUMB_PUMP_CAP:
+            self._refill_thumbs()
         item = self._item_for(path_str)
         if item is None:  # removed meanwhile
             return
         if img is None:
             self.status.emit(f"skipped unreadable JPEG: {Path(path_str).name}")
             self.takeItem(self.row(item))
+            self._by_path.pop(path_str, None)
             return
         qimg = img  # QImage
         self._cache[path_str] = qimg
@@ -207,7 +389,10 @@ class ImageList(QListWidget):
             self._edited.discard(path_str)
         qimg = self._cache.get(path_str)
         if qimg is None:
-            return  # marker will be composed when the thumb arrives
+            # LRU-evicted: re-queue so the marker is composed on arrival
+            # (Rev 6: previously nothing ever re-queued evicted thumbs)
+            self._queue_thumb(path_str)
+            return
         self._paint_item(item, qimg)
 
     def _is_edited(self, path_str: str) -> bool:
@@ -230,8 +415,6 @@ class ImageList(QListWidget):
 
     def row_of(self, path_str: str | None) -> int | None:
         """Row index of ``path_str``, or None when absent."""
-        if path_str is None:
-            return None
         item = self._item_for(path_str)
         return self.row(item) if item is not None else None
 
@@ -241,6 +424,8 @@ class ImageList(QListWidget):
             item = self._item_for(p)
             if item is not None:
                 self.takeItem(self.row(item))
+            self._by_path.pop(p, None)
+            self._pending.discard(p)
 
     def select_row(self, row: int) -> None:
         if 0 <= row < self.count():
@@ -248,3 +433,21 @@ class ImageList(QListWidget):
             self.clearSelection()
             self.setCurrentItem(self.item(row))
             self.item(row).setSelected(True)
+
+    def clear(self) -> None:
+        """QListWidget.clear plus the path index bookkeeping."""
+        super().clear()
+        self._by_path.clear()
+        self._pending.clear()
+        self._thumb_epoch.clear()
+
+    # -- shutdown -----------------------------------------------------------------
+    def shutdown(self) -> None:
+        """Cancel in-flight jobs so nothing emits into a dying app (Rev 6)."""
+        self._signals.cancelled = True
+        self._refill_timer.stop()
+        self._topup_timer.stop()
+
+    def drain(self, ms: int) -> bool:
+        """Bounded wait for the thumbnail pool to go idle after shutdown."""
+        return self._pool.waitForDone(ms)

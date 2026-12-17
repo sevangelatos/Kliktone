@@ -1,10 +1,12 @@
-"""Zoom/pan preview with two-tier rendering.
+"""Zoom/pan preview with two-tier loading (Rev 6).
 
-Probe 3 measured ~2.0 s for a full-res render+encode chain on a 24 MP
-file, so interaction renders a proxy (<= 1600 px longest side) synchronously
-(< 100 ms) while a debounced (250 ms) full-res re-render runs on a worker
-thread; when the full-res result arrives it replaces the displayed pixmap
-(view centre preserved).
+Tier 1 (fast): a draft-decoded proxy (libjpeg scale factor, then LANCZOS to
+PROXY_MAX) renders synchronously ~100 ms after a click, so pixels beat the
+full decode in the queue. Tier 2: the full decode + LANCZOS proxy lands ~1 s
+later and quietly sharpens the view. The full-res *render* is demand-only
+(Rev 6 decision 5): it runs when the view transitions to 1:1, or debounced
+while an existing full-res pixmap is warm and the edits change; culling at
+fit zoom never pays for it.
 
 Geometry: the scene rect is always the *source* pixel size. The proxy item
 is scaled up to source dims (item scale = source/proxy) so scene coordinates
@@ -24,7 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 from PySide6.QtCore import QObject, QPoint, Qt, QThreadPool, QTimer, QRunnable, Signal
 from PySide6.QtGui import QImage, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
@@ -38,8 +40,61 @@ DEBOUNCE_MS = 250
 
 
 class _Signals(QObject):
+    fast = Signal(int, object)  # gen, dict {proxy, size} | None
     loaded = Signal(int, object)  # gen, dict | None
     full = Signal(int, int, object)  # load gen, edits gen, uint8 array | None
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cancelled = False  # set at shutdown so jobs skip work and emits
+
+
+class _FastProxyJob(QRunnable):
+    """Draft-decoded proxy for instant first pixels (Rev 6 decision 2).
+
+    libjpeg scales the decode (typically 1/2 for a 16-24 MP file at this
+    target), LANCZOS lands it at PROXY_MAX, and the LUT linearise makes the
+    whole tier ~100 ms instead of the seconds a full decode costs. Draft is
+    a hint: unsupported scales degrade to a full decode, never to wrong
+    pixels.
+    """
+
+    def __init__(self, path: Path, gen: int, signals: _Signals) -> None:
+        super().__init__()
+        self._path = path
+        self._gen = gen
+        self._signals = signals
+
+    def run(self) -> None:
+        if self._signals.cancelled:
+            return
+        data: dict | None = None
+        try:
+            with Image.open(self._path) as im:
+                # source dims come from the header, before draft(): the scene
+                # rect must be tier-independent (plan decision 13)
+                w0, h0 = im.size
+                ori = im.getexif().get(274, 1)
+                im.draft("RGB", (PROXY_MAX, PROXY_MAX))
+                im = ImageOps.exif_transpose(im)
+                im = im.convert("RGB")
+                if ori in (5, 6, 7, 8):
+                    w0, h0 = h0, w0
+                scale = min(1.0, PROXY_MAX / max(w0, h0))
+                if scale < 1.0:
+                    im = im.resize(
+                        (max(1, round(w0 * scale)), max(1, round(h0 * scale))),
+                        Image.LANCZOS,
+                    )
+                data = {"proxy": linearise(np.array(im, dtype=np.uint8)), "size": (w0, h0)}
+        except Exception:
+            data = None
+        if data is None:
+            return  # the full-res tier reports failures
+        try:
+            self._signals.fast.emit(self._gen, data)
+        except RuntimeError:
+            pass  # widget gone at shutdown; worker must not raise
 
 
 class _DecodeJob(QRunnable):
@@ -52,6 +107,8 @@ class _DecodeJob(QRunnable):
         self._signals = signals
 
     def run(self) -> None:
+        if self._signals.cancelled:
+            return
         data: dict | None = None
         try:
             src = load_jpeg(self._path)
@@ -88,6 +145,8 @@ class _FullJob(QRunnable):
         self._signals = signals
 
     def run(self) -> None:
+        if self._signals.cancelled:
+            return
         out: np.ndarray | None = None
         try:
             out = render(self._lin, self._edits)
@@ -123,6 +182,7 @@ class Preview(QGraphicsView):
         self.setAlignment(Qt.AlignCenter)  # fit centres when image < viewport
 
         self._signals = _Signals()
+        self._signals.fast.connect(self._on_fast)
         self._signals.loaded.connect(self._on_loaded)
         self._signals.full.connect(self._on_full)
 
@@ -133,6 +193,10 @@ class Preview(QGraphicsView):
         self._lin_proxy: np.ndarray | None = None
         self._compare_pixmap: QPixmap | None = None
         self._full_pixmap: QPixmap | None = None
+        self._full_inflight: tuple[int, int] | None = None
+        self._full_rendered: tuple[int, int] | None = None
+        self._fit_done = False
+        self._proxy_scale = 1.0  # proxy px per source px; full-res demand threshold
         self._edits = Edits()
         self._scale = 1.0
         self._picker = False
@@ -151,12 +215,31 @@ class Preview(QGraphicsView):
         self._lin_proxy = None
         self._compare_pixmap = None
         self._full_pixmap = None
+        self._full_inflight = None
+        self._full_rendered = None
+        self._fit_done = False
+        self._proxy_scale = 1.0
         self._item_proxy.setPixmap(QPixmap())
         self._item_full.setPixmap(QPixmap())
         self._scene.setSceneRect(0, 0, 1, 1)
+        # fast tier first so first pixels beat the full decode in the queue
+        QThreadPool.globalInstance().start(
+            _FastProxyJob(Path(self._path), self._gen, self._signals)
+        )
         QThreadPool.globalInstance().start(
             _DecodeJob(Path(self._path), self._gen, self._signals)
         )
+
+    def _on_fast(self, gen: int, data: object) -> None:
+        if gen != self._gen or data is None or self._lin_proxy is not None:
+            return
+        assert isinstance(data, dict)
+        w, h = data["size"]
+        self._lin_proxy = data["proxy"]
+        self._proxy_scale = self._lin_proxy.shape[1] / w
+        self._scene.setSceneRect(0, 0, w, h)
+        self._render_proxy()
+        self._finish_load()
 
     def _on_loaded(self, gen: int, data: object) -> None:
         if gen != self._gen:
@@ -166,17 +249,34 @@ class Preview(QGraphicsView):
             return
         assert isinstance(data, dict)
         self._lin_full = data["lin"]
-        self._lin_proxy = data["proxy"]
         w, h = data["size"]
         self._scene.setSceneRect(0, 0, w, h)
-        self._render_proxy()
-        self.fit_view()
-        self._request_full()  # have full res ready for 1:1 inspection
+        if self._lin_proxy is None:
+            # fast tier failed or lost the race: upgrade path is the only one
+            self._lin_proxy = data["proxy"]
+            self._proxy_scale = self._lin_proxy.shape[1] / w
+            self._render_proxy()
+            self._finish_load()
+        else:
+            # quiet sharpening: swap the draft proxy for the full-res one
+            self._lin_proxy = data["proxy"]
+            self._proxy_scale = self._lin_proxy.shape[1] / w
+            self._render_proxy()
+
+    def _finish_load(self) -> None:
+        if not self._fit_done:
+            self._fit_done = True
+            self.fit_view()
         self.load_finished.emit(self._path or "")
 
     def _on_full(self, gen: int, edits_gen: int, arr: object) -> None:
-        if gen != self._gen or edits_gen != self._edits_gen or arr is None:
+        if self._full_inflight is not None and self._full_inflight[0] == gen:
+            self._full_inflight = None
+        if gen != self._gen:
             return
+        if edits_gen != self._edits_gen or arr is None:
+            return
+        self._full_rendered = (gen, edits_gen)
         pm = _pixmap_from_uint8(arr)
         self._full_pixmap = pm
         self._show_full(pm)
@@ -187,7 +287,22 @@ class Preview(QGraphicsView):
         self._edits_gen += 1
         if self._lin_proxy is not None:
             self._render_proxy()
-        self._debounce.start()
+        # Rev 6 decision 5: the full-res render is demand-only. While it is
+        # warm (user was at 1:1) keep it fresh debounced; otherwise wait for
+        # the 1:1 transition.
+        self._maybe_request_full(debounce=True)
+
+    def _maybe_request_full(self, debounce: bool) -> None:
+        warm = self._full_pixmap is not None
+        # decision 14: any scale above the proxy's linear scale upscales the
+        # proxy and must fall back to the full file
+        beyond_proxy = self._scale > self._proxy_scale + 1e-6
+        if not (warm or beyond_proxy):
+            return
+        if debounce:
+            self._debounce.start()
+        else:
+            self._request_full()
 
     def _render_proxy(self) -> None:
         assert self._lin_proxy is not None
@@ -218,6 +333,12 @@ class Preview(QGraphicsView):
     def _request_full(self) -> None:
         if self._lin_full is None or self._path is None:
             return
+        if self._full_rendered == (self._gen, self._edits_gen):
+            return  # this exact snapshot is already on screen
+        key = (self._gen, self._edits_gen)
+        if self._full_inflight == key:
+            return
+        self._full_inflight = key
         QThreadPool.globalInstance().start(
             _FullJob(
                 self._lin_full, self._edits, self._gen, self._edits_gen, self._signals
@@ -246,6 +367,8 @@ class Preview(QGraphicsView):
             self.verticalScrollBar().setValue(
                 int(round(self.verticalScrollBar().value() - delta.y() * self._scale))
             )
+        if self._scale > self._proxy_scale + 1e-6:
+            self._maybe_request_full(debounce=False)  # past proxy detail: full res now
         self.zoom_changed.emit(scale)
 
     def fit_view(self) -> None:
@@ -372,6 +495,11 @@ class Preview(QGraphicsView):
         return self._picker
 
     # -- accessors ----------------------------------------------------------------
+    def shutdown(self) -> None:
+        """Cancel in-flight jobs so nothing emits into a dying app (Rev 6)."""
+        self._signals.cancelled = True
+        self._debounce.stop()
+
     def clear(self) -> None:
         """Drop everything (used when the last image is deleted)."""
         self._gen += 1
@@ -379,6 +507,9 @@ class Preview(QGraphicsView):
         self._lin_full = None
         self._lin_proxy = None
         self._full_pixmap = None
+        self._full_inflight = None
+        self._full_rendered = None
+        self._fit_done = False
         self._item_proxy.setPixmap(QPixmap())
         self._item_full.setPixmap(QPixmap())
         self._item_proxy.hide()
