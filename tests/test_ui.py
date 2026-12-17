@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -18,11 +19,11 @@ import numpy as np
 import pytest
 from PIL import Image
 from PySide6.QtCore import QPoint, QPointF, Qt, QSettings
-from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QApplication, QMenu
 
 from shutterbox.icons import available_icons, icon
-from shutterbox.imagelist import ImageList
+from shutterbox.imagelist import SORT_BY_FILENAME_KEY, sort_by_filename_enabled, ImageList
 from shutterbox.mainwindow import MainWindow
 from shutterbox.pipeline import DEFAULT_EDITS, Edits, linearise, load_jpeg, render
 from shutterbox.preview import ZOOM_MAX, ZOOM_MIN, Preview
@@ -37,6 +38,11 @@ def qapp(tmp_path_factory):
     app.setApplicationName("shutterbox-tests")
     QSettings.setPath(
         QSettings.IniFormat, QSettings.UserScope, str(tmp_path_factory.mktemp("qsettings"))
+    )
+    # QSettings() defaults to NativeFormat on this platform; without this
+    # the tests would read/write the real ~/.config instead of the sandbox
+    QSettings.setPath(
+        QSettings.NativeFormat, QSettings.UserScope, str(tmp_path_factory.mktemp("qsettings"))
     )
     yield app
 
@@ -74,6 +80,8 @@ def test_attribution_present():
     p = __import__("pathlib").Path(__file__).resolve().parents[1] / "shutterbox" / "icons" / "ATTRIBUTION"
     text = p.read_text()
     assert "Tabler" in text and "MIT" in text and "tabler.io/icons" in text
+    assert "mask_editor" in text
+    assert "fit-to-screen" in text and "aspect-ratio" in text
 
 
 # -- list failure cases ----------------------------------------------------------
@@ -332,3 +340,294 @@ def test_full_swap_keeps_view_centre(qapp, tmp_path):
     _wait(lambda: prev.display_pixmap().width() == 3000 and prev._item_full.isVisible())
     after = prev.mapToScene(vp.rect().center())
     assert (after - before).manhattanLength() <= 1.0
+
+
+# -- Stage 2: menus, shortcuts, navigation, zoom controls, sort, refresh ---------
+
+EXPECTED_SHORTCUTS = {
+    "_act_open": ["Ctrl+O"],
+    "_act_export": ["Ctrl+E"],
+    "_act_quit": ["Ctrl+Q"],
+    "_act_undo": ["Ctrl+Z"],
+    "_act_redo": ["Ctrl+Shift+Z", "Ctrl+Y"],
+    "_act_reset": ["Ctrl+Shift+R"],
+    "_act_copy": ["Ctrl+C"],
+    "_act_paste": ["Ctrl+V"],
+    "_act_delete": ["Del"],
+    "_act_picker": ["P"],
+    "_act_prev": ["Left"],
+    "_act_next": ["Right"],
+    "_act_zoom_out": ["Ctrl+-"],
+    "_act_fit": ["Ctrl+0"],
+    "_act_1to1": ["Ctrl+1"],
+    "_act_zoom_in": ["Ctrl+="],
+    "_act_ev_minus": ["-"],
+    "_act_ev_plus": ["="],
+    "_act_k_minus": [","],
+    "_act_k_plus": ["."],
+    "_act_t_minus": ["["],
+    "_act_t_plus": ["]"],
+    "_act_c_minus": [";"],
+    "_act_c_plus": ["'"],
+    "_act_s_minus": ["Alt+Up"],
+    "_act_s_plus": ["Alt+Down"],
+    "_act_sort": ["Ctrl+Shift+S"],
+    "_act_collapse": ["Ctrl+B"],
+}
+NO_SHORTCUT = {"_act_about"}
+# the approved menu tree carries no picker entry; it is toolbar-only
+TOOLBAR_ONLY = {"_act_picker"}
+
+
+def _menu_actions(win) -> set:
+    actions = set()
+
+    def walk(menu):
+        for a in menu.actions():
+            if a.isSeparator():
+                continue
+            sub = a.menu()
+            if sub is not None:
+                walk(sub)
+            else:
+                actions.add(a)
+
+    for m in win.menuBar().findChildren(QMenu):
+        walk(m)
+    return actions
+
+
+def _window3(qapp, tmp_path):
+    for name in ("a.jpg", "b.jpg", "c.jpg"):
+        _gradient_jpeg(tmp_path / name)
+    win = MainWindow()
+    win.show()
+    win.open_directory(tmp_path)
+    win._list.wait_for_thumbs(30000)
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None)
+    return win
+
+
+def test_every_action_has_menu_entry_and_shortcut(qapp):
+    win = MainWindow()
+    menus = _menu_actions(win)
+    for attr, seqs in EXPECTED_SHORTCUTS.items():
+        act = getattr(win, attr)
+        if attr not in TOOLBAR_ONLY:
+            assert act in menus, f"{attr} has no menu entry"
+        got = sorted(s.toString() for s in act.shortcuts())
+        assert got == sorted(seqs), (attr, got)
+    known = {getattr(win, a): a for a in list(EXPECTED_SHORTCUTS) + list(NO_SHORTCUT)}
+    for act in menus:
+        name = known.get(act)
+        assert name is not None, f"menu action not registered: {act.text()!r}"
+        if name not in NO_SHORTCUT and name not in TOOLBAR_ONLY:
+            assert act.shortcuts(), f"{name} has no shortcut"
+
+
+def test_sort_setting_parses_ini_strings(qapp):
+    # regression: Qt's ini reader returns "false" as a *string* and
+    # bool("false") is True, which silently inverted the sort order
+    s = QSettings()
+    for raw, expected in (("false", False), ("true", True), ("TRUE", True), (True, True), (False, False)):
+        s.setValue(SORT_BY_FILENAME_KEY, raw)
+        s.sync()
+        assert sort_by_filename_enabled() is expected, raw
+    s.remove(SORT_BY_FILENAME_KEY)
+    s.sync()
+    assert sort_by_filename_enabled() is False
+
+
+def test_navigation_wraps_both_ways_and_single_selects(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    assert win._path.endswith("a.jpg")
+    win._nav(1)
+    assert win._path.endswith("b.jpg")
+    win._nav(1)
+    assert win._path.endswith("c.jpg")
+    win._nav(1)  # wrap at the end opens the first
+    assert win._path.endswith("a.jpg")
+    win._nav(-1)  # wrap at the start opens the last
+    assert win._path.endswith("c.jpg")
+    assert len(win._list.selectedItems()) == 1
+    assert win._list.currentRow() == 2
+    assert win._lbl_num.text() == "3/3"
+
+
+def test_navigation_keys_work_with_list_focused(qapp, tmp_path):
+    # regression gate: a single-column list does not consume Left/Right
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+
+    win = _window3(qapp, tmp_path)
+    win._list.setFocus()
+    QApplication.processEvents()
+    QApplication.postEvent(
+        win._list, QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
+    )
+    QApplication.processEvents()
+    assert win._path.endswith("b.jpg")
+    QApplication.postEvent(
+        win._list, QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.NoModifier)
+    )
+    QApplication.processEvents()
+    assert win._path.endswith("a.jpg")
+
+
+def test_delete_selects_successor_without_wrap(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    trash = tmp_path / "trash"
+    win._trash_root = trash
+    win._list.select_row(0)
+    _wait(lambda: win._path is not None)
+    win._act_delete.trigger()
+    _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
+    assert win._path.endswith("b.jpg")
+    assert win._lbl_num.text() == "1/2"
+    # deleting the last row stays at the removal point (no wrap to the first)
+    win._list.select_row(1)
+    _wait(lambda: win._path.endswith("c.jpg"))
+    win._act_delete.trigger()
+    _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
+    assert win._path.endswith("b.jpg")
+    assert win._lbl_num.text() == "1/1"
+
+
+def test_open_image_pushes_edits_no_bleed(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._act_ev_plus.trigger()
+    win._act_ev_plus.trigger()  # a.jpg now carries +2/3 EV
+    _wait(lambda: load_sidecar(tmp_path / "a.jpg")[0].exposure_ev == 2 / 3)
+    win._nav(1)  # open b.jpg
+    _wait(lambda: win._path.endswith("b.jpg") and win._preview.linear_full() is not None)
+    _wait(lambda: win._preview._lin_proxy is not None)
+    QApplication.processEvents()
+    # the preview must render b.jpg through b.jpg's own (default) edits
+    assert win._preview._edits == Edits()
+    expected = render(win._preview._lin_proxy, Edits())
+    got = win._preview.display_pixmap().toImage().convertToFormat(
+        QImage.Format_RGB888
+    )
+    from shutterbox.preview import _pixmap_from_uint8
+
+    exp = _pixmap_from_uint8(expected).toImage().convertToFormat(
+        QImage.Format_RGB888
+    )
+    assert got == exp
+    # and the check discriminates: a's edits would render b.jpg differently
+    assert not np.array_equal(
+        render(win._preview._lin_proxy, Edits(exposure_ev=2 / 3)), expected
+    )
+
+
+def test_zoom_buttons_clamp_fit_and_1to1(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    for _ in range(60):
+        win._act_zoom_out.trigger()
+    QApplication.processEvents()
+    assert win._preview.scale_factor() == pytest.approx(ZOOM_MIN)
+    win._act_1to1.trigger()
+    QApplication.processEvents()
+    assert win._preview.scale_factor() == pytest.approx(1.0)
+    win._act_fit.trigger()
+    QApplication.processEvents()
+    vp = win._preview.viewport()
+    img = win._preview.display_pixmap()
+    fit = min(vp.width() / img.width(), vp.height() / img.height())
+    assert win._preview.scale_factor() == pytest.approx(fit, rel=1e-6)
+    win._act_zoom_in.trigger()
+    QApplication.processEvents()
+    assert win._preview.scale_factor() == pytest.approx(
+        min(fit * 1.25, ZOOM_MAX)
+    )
+
+
+def _write_capture_jpeg(path, when: str | None):
+    import subprocess
+
+    x = np.linspace(0, 255, 60, dtype=np.uint8)
+    arr = np.stack([np.tile(x, (40, 1))] * 1 + [np.tile(x, (40, 1)) // 2] + [np.full((40, 60), 128, np.uint8)], -1).astype(np.uint8)
+    Image.fromarray(arr).save(path, quality=95)
+    if when is not None:
+        # exiftool writes the tag into the EXIF IFD the way a camera would;
+        # PIL's in-memory sub-IFD is not serialised on save.
+        subprocess.run(
+            ["exiftool", "-overwrite_original", f"-DateTimeOriginal={when}", str(path)],
+            capture_output=True, text=True, check=True,
+        )
+
+
+def test_sort_capture_time_default_and_toggle(qapp, tmp_path):
+    _write_capture_jpeg(tmp_path / "b.jpg", "2020:01:01 10:00:00")
+    _write_capture_jpeg(tmp_path / "a.jpg", "2021:01:01 10:00:00")
+    _write_capture_jpeg(tmp_path / "c.jpg", None)  # tag-less groups last
+    _write_capture_jpeg(tmp_path / "d.jpg", "2021:01:01 10:00:00")  # tie on time
+    lst = ImageList()
+    assert lst.open_directory(tmp_path) == 4
+    names = [lst.item(i).text() for i in range(lst.count())]
+    # equal timestamps tie-break on natural filename: a before d
+    assert names == ["b.jpg", "a.jpg", "d.jpg", "c.jpg"]
+    # toggle flips to filename order and persists across windows
+    win = MainWindow()
+    win.open_directory(tmp_path)
+    QApplication.processEvents()
+    win._act_sort.setChecked(True)
+    QApplication.processEvents()
+    names = [win._list.item(i).text() for i in range(win._list.count())]
+    assert names == ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+    win2 = MainWindow()
+    assert win2._act_sort.isChecked() is True
+    win2._act_sort.setChecked(False)
+    QApplication.processEvents()
+    assert sort_by_filename_enabled() is False
+
+
+def test_sort_batch_matches_per_file_and_falls_back(qapp, tmp_path, monkeypatch):
+    from shutterbox import exporter
+
+    _write_capture_jpeg(tmp_path / "a.jpg", "2021:06:01 08:00:00")
+    _write_capture_jpeg(tmp_path / "b.jpg", None)
+    _write_capture_jpeg(tmp_path / "c.jpg", "2019:06:01 08:00:00")
+    paths = [tmp_path / n for n in ("a.jpg", "b.jpg", "c.jpg")]
+    batch = exporter.capture_times_batch(paths)
+    per_file = [exporter.capture_time(p) for p in paths]
+    assert batch == per_file
+    assert batch[0] is not None and batch[2] is not None and batch[1] is None
+
+    monkeypatch.setattr(exporter, "exiftool_available", lambda: False)
+    lst = ImageList()
+    messages: list[str] = []
+    lst.status.connect(messages.append)
+    lst.open_directory(tmp_path)
+    names = [lst.item(i).text() for i in range(lst.count())]
+    assert names == ["a.jpg", "b.jpg", "c.jpg"]  # natural fallback
+    assert any("exiftool" in m for m in messages)
+
+
+def test_folder_open_budget_on_library(qapp):
+    library = Path("/home/spiros/tmp/Catalonia")
+    if not library.is_dir():
+        pytest.skip("library directory not present")
+    lst = ImageList()
+    start = time.monotonic()
+    n = lst.open_directory(library)
+    elapsed = time.monotonic() - start
+    assert n > 100
+    assert elapsed <= 2.0, f"folder open took {elapsed:.2f}s"
+    lst.wait_for_thumbs(60000)
+
+
+def test_refresh_keeps_current_and_nearest_row(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._list.select_row(1)
+    _wait(lambda: win._path.endswith("b.jpg"))
+    win.open_directory(tmp_path)  # rescan: b still there
+    QApplication.processEvents()
+    assert win._path.endswith("b.jpg")
+    assert win._lbl_num.text() == "2/3"
+    (tmp_path / "b.jpg").unlink()  # gone on the next rescan
+    win.open_directory(tmp_path)
+    QApplication.processEvents()
+    assert win._path.endswith("c.jpg")  # min(old row 1, count-1 1) = row 1
+    assert win._lbl_num.text() == "2/2"

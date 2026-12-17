@@ -55,6 +55,9 @@ def qapp(tmp_path_factory):
     QSettings.setPath(
         QSettings.IniFormat, QSettings.UserScope, str(tmp_path_factory.mktemp("qsettings3"))
     )
+    QSettings.setPath(
+        QSettings.NativeFormat, QSettings.UserScope, str(tmp_path_factory.mktemp("qsettings3"))
+    )
     yield app
 
 

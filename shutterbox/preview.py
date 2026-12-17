@@ -12,7 +12,7 @@ equal source coordinates in both tiers - the picker maps clicks straight to
 source pixels and fit/centre math is tier-independent. The full-res item is
 unscaled, hence pixel-exact at 1:1.
 
-Zoom rules (plan): manual range 25%-400%, wheel x1.25 per notch at the
+Zoom rules (plan): manual range 1%-400%, wheel x1.25 per notch at the
 cursor, ``1`` = 100%, ``0``/``F`` = fit (fit is exempt from the floor),
 double-click toggles fit/1:1, drag-pan. Smooth (bilinear) whenever scale
 != 1, Fast (nearest) at exactly 1:1 with integer-pan snapping. Scrollbar
@@ -32,7 +32,7 @@ from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 from .pipeline import Edits, linearise, load_jpeg, render
 
 PROXY_MAX = 1600  # plan caps the proxy at 2048; 1600 keeps sync re-render < 100 ms (Probe 3 budget)
-ZOOM_MIN, ZOOM_MAX = 0.25, 4.0
+ZOOM_MIN, ZOOM_MAX = 0.01, 4.0  # plan Rev 5 decision 13: 1%-400%
 WHEEL_STEP = 1.25
 DEBOUNCE_MS = 250
 

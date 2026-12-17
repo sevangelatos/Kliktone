@@ -15,6 +15,7 @@ missing binary fails cleanly with no partial file.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -82,6 +83,65 @@ def capture_time(path: str | Path) -> float | None:
                 continue
         return None
     return None
+
+
+def _parse_capture_value(raw: str) -> float | None:
+    raw = raw.strip()
+    if not raw:
+        return None
+    for fmt in TIME_FORMATS:
+        try:
+            return datetime.strptime(raw, fmt).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def capture_times_batch(paths) -> list[float | None]:
+    """Capture times for many files in ONE exiftool call (plan decision 23).
+
+    ``exiftool -j`` emits a JSON array in argument order and echoes the
+    given path in SourceFile, so results are matched back by exact source
+    path (basename fallback).
+    Returns a list aligned with ``paths``; None where no capture tag is
+    present or unparseable. Used by the list sort, which must never spawn
+    one subprocess per file.
+    """
+    paths = [Path(p) for p in paths]
+    if not paths:
+        return []
+    proc = subprocess.run(
+        ["exiftool", "-j", *[f"-{t}" for t in CAPTURE_TAGS]]
+        + [str(p) for p in paths],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    entries = json.loads(proc.stdout)
+    by_source: dict[str, float | None] = {}
+    by_name: dict[str, float | None] = {}
+    for entry in entries:
+        src = str(entry.get("SourceFile", ""))
+        value = None
+        for tag in CAPTURE_TAGS:
+            raw = entry.get(tag)
+            if isinstance(raw, str):
+                value = _parse_capture_value(raw)
+                if value is not None:
+                    break
+        by_source[src] = value
+        by_name.setdefault(Path(src).name, value)
+
+    def lookup(p: Path) -> float | None:
+        # exiftool echoes the argument verbatim in SourceFile, so exact
+        # matching survives duplicate basenames; the basename map is a
+        # fallback for paths exiftool normalises differently.
+        key = str(p)
+        if key in by_source:
+            return by_source[key]
+        return by_name.get(p.name)
+
+    return [lookup(p) for p in paths]
 
 
 def rendered_array(src: str | Path, edits: Edits) -> np.ndarray:

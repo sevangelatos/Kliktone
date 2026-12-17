@@ -6,12 +6,16 @@ https://tabler.io/icons
 Repository: https://github.com/tabler/tabler-icons
 Copyright (c) Tabler contributors and authors.
 
-16 SVG files vendored verbatim from icons/outline/ (fetched 2026-12-17):
+21 SVG files vendored verbatim from icons/outline/ (fetched 2026-12-17):
 plus, minus, temperature-minus, temperature-plus, droplet-plus,
 droplet-minus, arrow-back-up, arrow-forward-up, refresh, color-picker,
-copy, clipboard, trash, share, folder-open, layout-sidebar.
+copy, clipboard, trash, share, folder-open, layout-sidebar, zoom-in,
+zoom-out, rotate, rotate-clockwise, file-download.
 
 Used by shutterbox/icons.py; see ATTRIBUTION line in README.md.
+
+fit-to-screen.svg and aspect-ratio.svg are original work
+so the two glyphs are reused under the same terms as this project.
 
 MIT License
 

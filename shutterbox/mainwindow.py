@@ -1,8 +1,9 @@
 """Main window: toolbar, image list, preview, status bar and all wiring.
 
-Toolbar: Open folder | exposure -/+ | temperature -/+ | tint -/+ |
-Undo / Redo / Reset edits | Picker / Copy / Paste edits | Delete / Export |
-collapse panel. Every committed edit pushes one undo snapshot, writes the
+Toolbar (plan Rev 5 layout): collapse | Open | Export | Undo / Redo / Reset |
+Copy / Paste | Picker | exposure -/+ | temperature -/+ | tint -/+ | contrast
+-/+ | shadows -/+ | Delete … spacer … | zoom out / fit / 1:1 / zoom in / %. The
+menu bar (File/Edit/Adjust/View/Help) shares every QAction with the toolbar. Every committed edit pushes one undo snapshot, writes the
 sidecar and refreshes list marker + preview. Undo stacks are per image and
 session-only, seeded at the sidecar baseline (cross-session undo floor).
 
@@ -29,16 +30,19 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QSizePolicy,
     QToolBar,
     QVBoxLayout,
+    QWidget,
 )
 
 from . import exporter
 from .exportdialog import ExportDialog
 from .icons import icon
-from .imagelist import ImageList
+from .imagelist import sort_by_filename_enabled, SORT_BY_FILENAME_KEY, ImageList
 from .pipeline import (
     DEFAULT_EDITS,
+    K_DEFAULT,
     Edits,
     deviation_from_neutral,
     gains_from_mean,
@@ -137,61 +141,9 @@ class MainWindow(QMainWindow):
         self.addToolBar(Qt.TopToolBarArea, tb)
         self._tb = tb
 
-        self._act_open = self._action("folder-open", "Open folder…", self._on_open_folder)
-        tb.addAction(self._act_open)
-        tb.addSeparator()
-
-        self._lbl_ev = QLabel(_fmt_ev(0.0))
-        self._lbl_k = QLabel("5600 K")
-        self._lbl_tint = QLabel(_fmt_tint(0))
-        self._act_ev_minus = self._action(
-            "minus", "Exposure −⅓ EV", lambda: self._step_exposure(-1)
-        )
-        self._act_ev_plus = self._action(
-            "plus", "Exposure +⅓ EV", lambda: self._step_exposure(1)
-        )
-        self._add_readout(self._act_ev_minus, self._lbl_ev, self._act_ev_plus)
-
-        self._act_k_minus = self._action(
-            "temperature-minus", "Temperature −200 K", lambda: self._step_temperature(-1)
-        )
-        self._act_k_plus = self._action(
-            "temperature-plus", "Temperature +200 K", lambda: self._step_temperature(1)
-        )
-        self._add_readout(self._act_k_minus, self._lbl_k, self._act_k_plus)
-
-        self._act_t_minus = self._action(
-            "droplet-minus", "Tint −10", lambda: self._step_tint(-1)
-        )
-        self._act_t_plus = self._action(
-            "droplet-plus", "Tint +10", lambda: self._step_tint(1)
-        )
-        self._add_readout(self._act_t_minus, self._lbl_tint, self._act_t_plus)
-
-        tb.addSeparator()
-        self._act_undo = self._action("arrow-back-up", "Undo (Ctrl+Z)", self.undo)
-        self._act_undo.setShortcuts(["Ctrl+Z"])
-        self._act_redo = self._action("arrow-forward-up", "Redo (Ctrl+Shift+Z / Ctrl+Y)", self.redo)
-        self._act_redo.setShortcuts(["Ctrl+Shift+Z", "Ctrl+Y"])
-        self._act_reset = self._action("refresh", "Reset edits", self.reset_edits)
-        tb.addActions([self._act_undo, self._act_redo, self._act_reset])
-        tb.addSeparator()
-
-        self._act_picker = self._action("color-picker", "Picker (P)", self._toggle_picker)
-        self._act_picker.setCheckable(True)
-        self._act_picker.setShortcut("P")
-        self._act_copy = self._action("copy", "Copy edits", self._copy_edits)
-        self._act_paste = self._action("clipboard", "Paste edits", self._paste_edits)
-        tb.addActions([self._act_picker, self._act_copy, self._act_paste])
-        tb.addSeparator()
-
-        self._act_delete = self._action("trash", "Delete to trash (Del)", self._delete_selected)
-        self._act_delete.setShortcut("Delete")
-        self._act_export = self._action("share", "Export… (Ctrl+E)", self._export_current)
-        self._act_export.setShortcut("Ctrl+E")
-        tb.addActions([self._act_delete, self._act_export])
-        tb.addSeparator()
-
+        # Approved layout (plan Rev 5): collapse button at the full left,
+        # adjacent to the image list; zoom cluster at the full right after
+        # the expanding spacer.
         self._act_collapse = self._action(
             "layout-sidebar", "Collapse panel (Ctrl+B)", self._toggle_panel
         )
@@ -199,15 +151,201 @@ class MainWindow(QMainWindow):
         self._act_collapse.setCheckable(True)
         tb.addAction(self._act_collapse)
 
+        self._act_open = self._action(
+            "folder-open", "Open folder… (Ctrl+O)", self._on_open_folder
+        )
+        self._act_open.setShortcut("Ctrl+O")
+        tb.addAction(self._act_open)
+        tb.addSeparator()
+
+        self._act_export = self._action(
+            "share", "Export current… (Ctrl+E)", self._export_current
+        )
+        self._act_export.setShortcut("Ctrl+E")
+        tb.addAction(self._act_export)
+        tb.addSeparator()
+
+        self._act_undo = self._action("arrow-back-up", "Undo (Ctrl+Z)", self.undo)
+        self._act_undo.setShortcut("Ctrl+Z")
+        self._act_redo = self._action(
+            "arrow-forward-up", "Redo (Ctrl+Shift+Z / Ctrl+Y)", self.redo
+        )
+        self._act_redo.setShortcuts(["Ctrl+Shift+Z", "Ctrl+Y"])
+        self._act_reset = self._action(
+            "refresh", "Reset edits (Ctrl+Shift+R)", self.reset_edits
+        )
+        self._act_reset.setShortcut("Ctrl+Shift+R")
+        tb.addActions([self._act_undo, self._act_redo, self._act_reset])
+        tb.addSeparator()
+
+        self._act_copy = self._action("copy", "Copy edits (Ctrl+C)", self._copy_edits)
+        self._act_copy.setShortcut("Ctrl+C")
+        self._act_paste = self._action(
+            "clipboard", "Paste edits (Ctrl+V)", self._paste_edits
+        )
+        self._act_paste.setShortcut("Ctrl+V")
+        tb.addActions([self._act_copy, self._act_paste])
+        tb.addSeparator()
+
+        self._act_picker = self._action("color-picker", "Picker (P)", self._toggle_picker)
+        self._act_picker.setCheckable(True)
+        self._act_picker.setShortcut("P")
+        tb.addAction(self._act_picker)
+        tb.addSeparator()
+
+        self._lbl_ev = QLabel(_fmt_ev(0.0))
+        self._lbl_k = QLabel("0 K")
+        self._lbl_tint = QLabel(_fmt_tint(0))
+        self._act_ev_minus = self._action(
+            "minus", "Exposure −⅓ EV (-)", lambda: self._step_exposure(-1)
+        )
+        self._act_ev_minus.setShortcut("-")
+        self._act_ev_plus = self._action(
+            "plus", "Exposure +⅓ EV (=)", lambda: self._step_exposure(1)
+        )
+        self._act_ev_plus.setShortcut("=")
+        self._add_readout(self._act_ev_minus, self._lbl_ev, self._act_ev_plus)
+
+        self._act_k_minus = self._action(
+            "temperature-minus", "Temperature −250 K (,)", lambda: self._step_temperature(-1)
+        )
+        self._act_k_minus.setShortcut(",")
+        self._act_k_plus = self._action(
+            "temperature-plus", "Temperature +250 K (.)", lambda: self._step_temperature(1)
+        )
+        self._act_k_plus.setShortcut(".")
+        self._add_readout(self._act_k_minus, self._lbl_k, self._act_k_plus)
+
+        self._act_t_minus = self._action(
+            "droplet-minus", "Tint −10 ([)", lambda: self._step_tint(-1)
+        )
+        self._act_t_minus.setShortcut("[")
+        self._act_t_plus = self._action(
+            "droplet-plus", "Tint +10 (])", lambda: self._step_tint(1)
+        )
+        self._act_t_plus.setShortcut("]")
+        self._add_readout(self._act_t_minus, self._lbl_tint, self._act_t_plus)
+
+        self._act_c_minus = self._action(
+            "minus", "Contrast −10 (;)", lambda: self._step_contrast(-1)
+        )
+        self._act_c_minus.setShortcut(";")
+        self._act_c_plus = self._action(
+            "plus", "Contrast +10 (')", lambda: self._step_contrast(1)
+        )
+        self._act_c_plus.setShortcut("'")
+        self._act_s_minus = self._action(
+            "minus", "Shadows −10 (Alt+Up)", lambda: self._step_shadows(-1)
+        )
+        self._act_s_minus.setShortcut("Alt+Up")
+        self._act_s_plus = self._action(
+            "plus", "Shadows +10 (Alt+Down)", lambda: self._step_shadows(1)
+        )
+        self._act_s_plus.setShortcut("Alt+Down")
+        for act in (self._act_c_minus, self._act_c_plus, self._act_s_minus, self._act_s_plus):
+            tb.addAction(act)
+        tb.addWidget(self._gap())
+
+        self._act_delete = self._action(
+            "trash", "Delete to trash (Del)", self._delete_selected
+        )
+        self._act_delete.setShortcut("Delete")
+        tb.addSeparator()
+        tb.addAction(self._act_delete)
+
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(spacer)
+
+        self._act_zoom_out = self._action(
+            "zoom-out", "Zoom out (Ctrl+-)", lambda: self._preview.zoom_by(1 / 1.25)
+        )
+        self._act_zoom_out.setShortcut("Ctrl+-")
+        self._act_fit = self._action(
+            "fit-to-screen", "Fit to screen (Ctrl+0)", self._preview.fit_view
+        )
+        self._act_fit.setShortcut("Ctrl+0")
+        self._act_1to1 = self._action(
+            "aspect-ratio", "Actual pixels (Ctrl+1)", self._preview.set_zoom_100
+        )
+        self._act_1to1.setShortcut("Ctrl+1")
+        self._act_zoom_in = self._action(
+            "zoom-in", "Zoom in (Ctrl+=)", lambda: self._preview.zoom_by(1.25)
+        )
+        self._act_zoom_in.setShortcut("Ctrl+=")
+        self._zoom_label = QLabel("100%")
+        tb.addActions(
+            [self._act_zoom_out, self._act_fit, self._act_1to1, self._act_zoom_in]
+        )
+        tb.addWidget(self._zoom_label)
+
+        self._act_prev = QAction("Previous image (Left)", self)
+        self._act_prev.setShortcut("Left")
+        self._act_prev.triggered.connect(lambda: self._nav(-1))
+        self._act_next = QAction("Next image (Right)", self)
+        self._act_next.setShortcut("Right")
+        self._act_next.triggered.connect(lambda: self._nav(1))
+
+        self._act_sort = QAction("Sort by filename", self)
+        self._act_sort.setCheckable(True)
+        self._act_sort.setShortcut("Ctrl+Shift+S")
+        self._act_sort.setChecked(sort_by_filename_enabled())
+        self._act_sort.toggled.connect(self._toggle_sort)
+
+        self._act_quit = QAction("Quit", self)
+        self._act_quit.setShortcut("Ctrl+Q")
+        self._act_quit.triggered.connect(self.close)
+
+        self._act_about = QAction("About", self)
+        self._act_about.triggered.connect(self._about)
+
+        menubar = self.menuBar()
+        m_file = menubar.addMenu("&File")
+        m_file.addActions([self._act_open, self._act_export])
+        m_file.addSeparator()
+        m_file.addAction(self._act_quit)
+        m_edit = menubar.addMenu("&Edit")
+        m_edit.addActions([self._act_undo, self._act_redo])
+        m_edit.addSeparator()
+        m_edit.addActions([self._act_reset, self._act_copy, self._act_paste])
+        m_edit.addSeparator()
+        m_edit.addAction(self._act_delete)
+        m_adjust = menubar.addMenu("&Adjust")
+        m_adjust.addActions(
+            [
+                self._act_ev_minus,
+                self._act_ev_plus,
+                self._act_k_minus,
+                self._act_k_plus,
+                self._act_t_minus,
+                self._act_t_plus,
+                self._act_c_minus,
+                self._act_c_plus,
+                self._act_s_minus,
+                self._act_s_plus,
+            ]
+        )
+        m_view = menubar.addMenu("&View")
+        m_view.addActions([self._act_prev, self._act_next])
+        m_view.addSeparator()
+        m_view.addActions(
+            [self._act_zoom_out, self._act_fit, self._act_1to1, self._act_zoom_in]
+        )
+        m_view.addSeparator()
+        m_view.addAction(self._act_sort)
+        m_view.addAction(self._act_collapse)
+        m_help = menubar.addMenu("&Help")
+        m_help.addAction(self._act_about)
+
         esc = QShortcut(QKeySequence(Qt.Key_Escape), self)
         esc.activated.connect(self._cancel_picker)
 
-        self._zoom_label = QLabel("100%")
+        self._lbl_num = QLabel("–/–")
         self._swatch = QLabel()
         self._swatch.hide()
         sb = self.statusBar()
+        sb.addPermanentWidget(self._lbl_num)
         sb.addPermanentWidget(self._swatch)
-        sb.addPermanentWidget(self._zoom_label)
 
         self._list.itemSelectionChanged.connect(self._selection_changed)
         self._list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -223,10 +361,17 @@ class MainWindow(QMainWindow):
         act.triggered.connect(slot)
         return act
 
+    def _gap(self, width: int = 10) -> QWidget:
+        """Fixed-width spacer widget for the toolbar."""
+        w = QWidget()
+        w.setFixedWidth(width)
+        return w
+
     def _add_readout(self, left: QAction, label: QLabel, right: QAction) -> None:
         self._tb.addAction(left)
         self._tb.addWidget(label)
         self._tb.addAction(right)
+        self._tb.addWidget(self._gap())
 
     # -- toolbar handlers ------------------------------------------------------------
     def _on_open_folder(self) -> None:
@@ -239,6 +384,8 @@ class MainWindow(QMainWindow):
             self.open_directory(directory)
 
     def open_directory(self, directory: str | Path) -> int:
+        old_row = self._list.currentRow()
+        old_path = self._path
         try:
             n = self._list.open_directory(directory)
         except OSError as exc:
@@ -250,6 +397,17 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"no JPEGs found in {directory}", 8000)
         else:
             self.statusBar().showMessage(f"{n} JPEGs in {directory}", 8000)
+        # Decision 24: a refresh keeps the current image when it survives;
+        # otherwise the row nearest the old position is selected.
+        row = self._list.row_of(old_path)
+        if row is None:
+            row = min(max(old_row, 0), n - 1)
+        self._list.select_row(row)
+        path = self._list.path_of(row)
+        if path is not None and path != self._path:
+            self.open_image(path)
+        else:
+            self._update_number()
         return n
 
     def _toggle_panel(self) -> None:
@@ -293,6 +451,11 @@ class MainWindow(QMainWindow):
             self._stacks[path] = stack
         self._edits = stack.current
         self._preview.load(path)
+        # Decision 21: push the new image's edits into the preview, or the
+        # proxy renders through the previous image's edits until the next
+        # edit action.
+        self._preview.set_edits(self._edits)
+        self._update_number()
         self._refresh_edit_ui()
 
     def _current_stack(self) -> UndoStack | None:
@@ -309,6 +472,46 @@ class MainWindow(QMainWindow):
 
     def _step_tint(self, n: int) -> None:
         self._commit(self._edits.with_tint_steps(n))
+
+    def _step_contrast(self, n: int) -> None:
+        self._commit(self._edits.with_contrast_steps(n))
+
+    def _step_shadows(self, n: int) -> None:
+        self._commit(self._edits.with_shadows_steps(n))
+
+    def _nav(self, delta: int) -> None:
+        """Left/Right navigation with wrap at both ends (decision 14)."""
+        n = self._list.count()
+        if n == 0:
+            return
+        row = self._list.currentRow()
+        if row < 0:
+            row = 0
+        new_row = (row + delta) % n
+        self._list.select_row(new_row)
+        path = self._list.path_of(new_row)
+        if path is not None and path != self._path:
+            self.open_image(path)
+        else:
+            self._update_number()
+
+    def _toggle_sort(self, checked: bool) -> None:
+        QSettings().setValue(SORT_BY_FILENAME_KEY, checked)
+        if self._scan_dir is not None:
+            self.open_directory(self._scan_dir)
+
+    def _about(self) -> None:
+        QMessageBox.about(
+            self,
+            "About Shutterbox",
+            "Shutterbox — cull and edit JPEG libraries.\n"
+            "Edits are stored as v2 sidecars next to each JPEG.",
+        )
+
+    def _update_number(self) -> None:
+        n = self._list.count()
+        row = self._list.currentRow()
+        self._lbl_num.setText(f"{row + 1}/{n}" if n else "–/–")
 
     def _commit(self, edits: Edits) -> None:
         stack = self._current_stack()
@@ -491,6 +694,7 @@ class MainWindow(QMainWindow):
             self._edits = Edits()
             self._preview.clear()
             self._swatch.hide()
+            self._update_number()
             self._refresh_edit_ui()
 
     # -- export --------------------------------------------------------------------------------
@@ -530,7 +734,8 @@ class MainWindow(QMainWindow):
         has_img = self._path is not None
         stack = self._current_stack()
         self._lbl_ev.setText(_fmt_ev(self._edits.exposure_ev))
-        self._lbl_k.setText(f"{self._edits.temperature_k} K")
+        delta = self._edits.temperature_k - K_DEFAULT
+        self._lbl_k.setText(f"{delta:+d} K" if delta else "0 K")
         self._lbl_tint.setText(_fmt_tint(self._edits.tint))
         for act in (
             self._act_ev_minus,
@@ -539,6 +744,10 @@ class MainWindow(QMainWindow):
             self._act_k_plus,
             self._act_t_minus,
             self._act_t_plus,
+            self._act_c_minus,
+            self._act_c_plus,
+            self._act_s_minus,
+            self._act_s_plus,
             self._act_picker,
             self._act_copy,
         ):

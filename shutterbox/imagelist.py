@@ -14,10 +14,11 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, QSize, QSettings, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QListView
 
+from . import exporter
 from .sidecar import load as load_sidecar
 from .sorting import natural_key
 
@@ -25,6 +26,21 @@ THUMB_PX = 128
 _LRU_CAP = 96
 _MARKER_COLOR = QColor(255, 140, 0)
 _JPEG_SUFFIXES = {".jpg", ".jpeg"}
+SORT_BY_FILENAME_KEY = "ui/sort_by_filename"
+
+
+def sort_by_filename_enabled() -> bool:
+    """Read the sort toggle from QSettings, tolerating ini string values.
+
+    Qt's ini reader hands back ``"false"``/``"true"`` as *strings*, and
+    ``bool("false")`` is True, so the raw value must be parsed here rather
+    than coerced; a real bool (fresh write in the same session) is also
+    accepted.
+    """
+    value = QSettings().value(SORT_BY_FILENAME_KEY, False)
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes", "on")
+    return bool(value)
 
 
 class _Signals(QObject):
@@ -89,7 +105,7 @@ class ImageList(QListWidget):
             and p.suffix.lower() in _JPEG_SUFFIXES
             and not p.name.startswith(".")
         ]
-        paths.sort(key=lambda p: natural_key(p.name))
+        paths.sort(key=self._sort_key(paths))
         for p in paths:
             item = QListWidgetItem(p.name)
             item.setData(Qt.UserRole, str(p))
@@ -101,6 +117,36 @@ class ImageList(QListWidget):
             job = _ThumbJob(p, self._signals)
             QThreadPool.globalInstance().start(job)
         return len(paths)
+
+    def _sort_key(self, paths: list[Path]):
+        """Sort function for the scan (plan decision 23).
+
+        Default order is capture time: DateTimeOriginal ascending, files
+        without the tag grouped last in natural filename order, equal
+        timestamps tie-break on natural filename. Times come from ONE
+        batched exiftool call (never one subprocess per file); with the
+        filename toggle on, or exiftool unavailable, the order is Rev 4's
+        natural sort and the fallback is reported on the status signal.
+        """
+        if sort_by_filename_enabled():
+            return lambda p: natural_key(p.name)
+        if not exporter.exiftool_available():
+            self.status.emit("exiftool unavailable; sorted by filename")
+            return lambda p: natural_key(p.name)
+        try:
+            times = exporter.capture_times_batch(paths)
+        except Exception:
+            self.status.emit("capture times unavailable; sorted by filename")
+            return lambda p: natural_key(p.name)
+        index = {p: i for i, p in enumerate(paths)}
+
+        def key(p: Path):
+            t = times[index[p]]
+            if t is None:
+                return (1, 0.0, natural_key(p.name))
+            return (0, t, natural_key(p.name))
+
+        return key
 
     def wait_for_thumbs(self, ms: int = 10000) -> bool:
         return QThreadPool.globalInstance().waitForDone(ms)
@@ -170,6 +216,13 @@ class ImageList(QListWidget):
         item = self.item(row)
         return item.data(Qt.UserRole) if item is not None else None
 
+    def row_of(self, path_str: str | None) -> int | None:
+        """Row index of ``path_str``, or None when absent."""
+        if path_str is None:
+            return None
+        item = self._item_for(path_str)
+        return self.row(item) if item is not None else None
+
     def remove_paths(self, paths: list[str]) -> None:
         """Remove the items for ``paths`` (used after trashing files)."""
         for p in paths:
@@ -179,5 +232,7 @@ class ImageList(QListWidget):
 
     def select_row(self, row: int) -> None:
         if 0 <= row < self.count():
+            # single selection: a caller naming one row means *only* that row
+            self.clearSelection()
             self.setCurrentItem(self.item(row))
             self.item(row).setSelected(True)

@@ -180,3 +180,18 @@ def test_real_photo_heic_carries_makernotes(tmp_path):
     )[0]
     assert meta.get("MakerNoteVersion") is not None
     assert _orientation(out) == 1
+
+
+def test_capture_times_batch_matches_source_not_basename(tmp_path):
+    # regression: matching by basename alone collapses two files that share
+    # a name across directories onto one timestamp
+    d1 = tmp_path / "one"
+    d2 = tmp_path / "two"
+    d1.mkdir()
+    d2.mkdir()
+    a = _src_jpeg(d1 / "x.jpg", capture="2020:01:02 03:04:05")
+    b = _src_jpeg(d2 / "x.jpg", capture="2021:06:07 08:09:10")
+    c = _src_jpeg(d2 / "untagged.jpg")
+    times = exporter.capture_times_batch([a, b, c])
+    assert times == [exporter.capture_time(a), exporter.capture_time(b), None]
+    assert times[0] < times[1]
