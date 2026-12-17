@@ -590,6 +590,34 @@ def _img_bytes(img):
     return bytes(img.convertToFormat(QImage.Format_RGB32).constBits())
 
 
+def test_histogram_toggle_repaints_the_viewport(qapp, tmp_path):
+    """Toggling the overlay must schedule a viewport repaint.
+
+    The overlay paints from the view's paintEvent onto the viewport, which
+    occludes it, so dirtying only the view left the corner stale until some
+    other event (a resize) repainted the viewport.
+    """
+    from PySide6.QtCore import QObject
+
+    win = _window3(qapp, tmp_path)
+    prev = win._preview
+    vp = prev.viewport()
+    QApplication.processEvents()  # flush pending setup paints
+    painted = []
+
+    class Counter(QObject):
+        def eventFilter(self, obj, ev):
+            if ev.type() == QEvent.Paint:
+                painted.append(obj)
+            return False
+
+    counter = Counter()  # kept alive: the filter dies with its Python owner
+    vp.installEventFilter(counter)
+    win._act_histo.setChecked(True)
+    QApplication.processEvents()
+    assert vp in painted, "toggle must repaint the viewport without a resize"
+
+
 def test_histogram_overlay_pins_bottom_right(qapp, tmp_path):
     from shutterbox.preview import HIST_H, HIST_MARGIN, HIST_W
 

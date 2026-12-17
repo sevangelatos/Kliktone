@@ -90,19 +90,18 @@ with the toolbar, so every path below has exactly one implementation.
    (`A`): analyses the default-edits proxy frame (saturation-filtered,
    most-neutral subset), stores the gains as one undo step, and reports the
    kept-pixel count on the status bar. A frame with no surviving pixels
-   reports and changes nothing.
+   reports and changes nothing. **Highlight protection** (`Ctrl+W`, toolbar
+   button and Adjust menu item, checkable, per image) reshapes only the
+   highlights of an exposure: below the knee (0.75 in linear light) the
+   multiply is unchanged, above it a +EV compresses the slope instead of
+   flat-clipping and a −EV decompresses the highlights, with both curve
+   endpoints pinned at black and white. It is an edit like any other:
+   undoable, sidecar-persisted, and cleared by Reset.
 5. **View menu** — previous / next image (`Left` / `Right`), zoom out /
    fit / 1:1 / zoom in (`Ctrl+-`, `Ctrl+0`, `Ctrl+1`, `Ctrl+=`), sort
    toggle, collapse / expand the list (`Ctrl+B`), and the RGB histogram
    overlay (`Ctrl+H`): per-channel outlines on a translucent panel pinned
    to the bottom-right of the view, off by default.
-   **Highlight protection** (`Ctrl+W`, toolbar button and View menu item,
-   checkable, per image) reshapes only the highlights of an exposure:
-   below the knee (0.75 in linear light) the multiply is unchanged, above
-   it a +EV compresses the slope instead of flat-clipping and a −EV
-   decompresses the highlights, with both curve endpoints pinned at black
-   and white. It is an edit like any other: undoable, sidecar-persisted,
-   and cleared by Reset.
 6. **Help → About** — build and attribution notice.
 
 Toolbar, left to right: collapse list, open folder, export, export

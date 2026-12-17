@@ -460,6 +460,7 @@ class MainWindow(QMainWindow):
             [
                 self._act_ev_minus,
                 self._act_ev_plus,
+                self._act_protect,
                 self._act_k_minus,
                 self._act_k_plus,
                 self._act_t_minus,
@@ -483,7 +484,6 @@ class MainWindow(QMainWindow):
         m_view.addAction(self._act_sort)
         m_view.addAction(self._act_collapse)
         m_view.addAction(self._act_histo)
-        m_view.addAction(self._act_protect)
         m_help = menubar.addMenu("&Help")
         m_help.addAction(self._act_about)
 

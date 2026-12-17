@@ -35,7 +35,7 @@ from . import histogram
 from .pipeline import DEFAULT_EDITS, Edits, linearise, load_jpeg, render
 
 PROXY_MAX = 1600  # plan caps the proxy at 2048; 1600 keeps sync re-render < 100 ms (Probe 3 budget)
-HIST_W, HIST_H = 140, 70
+HIST_W, HIST_H = 280, 140
 HIST_MARGIN = 8
 _HIST_COLORS = ((235, 70, 70), (70, 235, 90), (90, 140, 255))
 ZOOM_MIN, ZOOM_MAX = 0.01, 4.0  # plan Rev 5 decision 13: 1%-400%
@@ -308,7 +308,13 @@ class Preview(QGraphicsView):
     def set_histogram(self, enabled: bool) -> None:
         self._hist_enabled = bool(enabled)
         self._update_hist()
-        self.update()
+        # the overlay paints from the view's paintEvent onto the viewport,
+        # which the viewport widget occludes: dirtying the view alone never
+        # reaches the screen until some other event repaints the viewport
+        # the overlay paints from the view's paintEvent onto the viewport,
+        # which the viewport widget occludes: dirtying only the view can be
+        # clipped away onscreen, so dirty the viewport itself
+        self.viewport().update()
 
     def _update_hist(self) -> None:
         if not self._hist_enabled:
