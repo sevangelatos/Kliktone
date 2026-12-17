@@ -1,4 +1,4 @@
-"""Auto white balance (plan Rev 5: algorithm section, decision 22).
+"""Auto white balance (plan Rev 6: algorithm section, decision 22 + 11).
 
 Input: the full uint8 sRGB frame. Steps:
 1. Area-average downsample to ``DOWNSAMPLE_CAP`` (long edge) with PIL BOX,
@@ -8,15 +8,19 @@ Input: the full uint8 sRGB frame. Steps:
    is ~0.8 %, an order of magnitude below one 250 K grid step.)
 2. Drop every pixel with any channel above SAT_HI or below SAT_LO (both
    converted from the sRGB 0-255 domain to linear once).
-3. Score survivors by channel spread (max-min)/mean of the linear channels.
-4. Keep the top KEEP_FRACTION by score; average into a subset mean.
-5. Gains = per-channel inverse of the subset mean, luminance-normalised,
-   blended toward identity by BLEND.
+3. Score survivors by channel spread (max-min)/mean of the linear channels
+   and keep the *most neutral* ``NEUTRAL_FRACTION``: white-balancing assumes
+   neutral pixels should be neutral, so the least-coloured survivors are the
+   trustworthy reference. (Rev 5 kept the most-coloured tail instead; against
+   the hand-edited sidecar ground truth that scored ΔE 41.5 mean on corrected
+   scenes and invented casts on identity ones.)
+4. Gains = per-channel inverse of the kept subset mean, luminance-normalised.
 
 If fewer than one pixel survives: return ``(None, 0)``; the caller reports
 ``auto WB: no usable pixels`` and writes nothing.
 
-Constants are named module constants, tuned later (decision 22).
+Constants are named module constants, tuned by ``tools/wb_tune.py`` (Rev 6
+stage 3).
 """
 
 from __future__ import annotations
@@ -29,8 +33,7 @@ from .pipeline import gains_from_mean, linearise, srgb_to_linear
 SAT_HI = 210  # sRGB 0-255 domain: above this = clipped/suspect
 SAT_LO = 15  # sRGB 0-255 domain: below this = crushed/suspect
 DOWNSAMPLE_CAP = 512  # long edge of the analysis frame
-KEEP_FRACTION = 0.10  # top fraction of survivors by channel spread
-BLEND = 1.0  # 1.0 = pure inverse of subset mean; <1 blends toward identity
+NEUTRAL_FRACTION = 0.10  # most-neutral fraction of survivors used as reference
 
 IDENTITY = np.ones(3, dtype=np.float64)
 
@@ -69,11 +72,9 @@ def auto_wb(uint8_rgb: np.ndarray) -> tuple[np.ndarray | None, int]:
 
     mean = survivors.mean(axis=1)
     spread = (survivors.max(axis=1) - survivors.min(axis=1)) / mean
-    n_keep = max(1, int(round(KEEP_FRACTION * kept)))
-    order = np.argsort(spread, kind="stable")[::-1][:n_keep]
+    n_keep = max(1, int(round(NEUTRAL_FRACTION * kept)))
+    order = np.argsort(spread, kind="stable")[:n_keep]
     subset_mean = survivors[order].mean(axis=0)
 
     gains = gains_from_mean(subset_mean)
-    if BLEND != 1.0:
-        gains = BLEND * gains + (1.0 - BLEND) * IDENTITY
     return gains, kept

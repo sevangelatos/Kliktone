@@ -79,7 +79,7 @@ with the toolbar, so every path below has exactly one implementation.
 4. **Adjust menu** — exposure ±⅓ EV, temperature ±200 K steps on the 250 K
    grid, tint ±10, contrast ±10, shadows ±10, and **Auto white balance**
    (`A`): analyses the default-edits proxy frame (saturation-filtered,
-   top-spread subset), stores the gains as one undo step, and reports the
+   most-neutral subset), stores the gains as one undo step, and reports the
    kept-pixel count on the status bar. A frame with no surviving pixels
    reports and changes nothing.
 5. **View menu** — previous / next image (`Left` / `Right`), zoom out /
@@ -226,8 +226,7 @@ the classic tag 4198 uses the scene enum below.
 | export pool cap | 8 | concurrent export-selected files |
 | `SAT_HI, SAT_LO` | 210, 15 (sRGB) | auto-WB clip / crush filter bounds |
 | `DOWNSAMPLE_CAP` | 512 px | auto-WB analysis frame cap |
-| `KEEP_FRACTION` | 0.10 | top spread fraction used for the gain solve |
-| `BLEND` | 1.0 | 1 = pure inverse of subset mean |
+| `NEUTRAL_FRACTION` | 0.10 | most-neutral fraction of survivors used for the gain solve |
 
 ## Icons
 
