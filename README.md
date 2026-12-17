@@ -17,6 +17,20 @@ uv run shutterbox            # Opens the last folder you used
 uv run shutterbox /path/to/photos
 ```
 
+#### Or launch it as a program
+The `shutterbox.sh` script at the project root starts the app the same way,
+but can be run directly from any folder (it finds the project and sets up its
+dependencies automatically, using `pyproject.toml`). Make a shortcut on your
+`PATH` and it becomes a normal command:
+
+```sh
+ln -s "$PWD/shutterbox.sh" ~/bin/shutterbox   # then just run: shutterbox
+shutterbox /path/to/photos
+```
+
+On first run (or after you change `pyproject.toml`), `uv` installs or refreshes
+the environment automatically — no manual `uv sync` needed.
+
 ## What you can do
 
 ### 1. Browse and Organize
