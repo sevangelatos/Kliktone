@@ -51,7 +51,10 @@ from .icons import icon
 from .imagelist import sort_by_filename_enabled, SORT_BY_FILENAME_KEY, ImageList
 from .pipeline import (
     DEFAULT_EDITS,
+    EV_MAX,
     K_DEFAULT,
+    STRENGTH_MAX,
+    TINT_MAX,
     Edits,
     deviation_from_neutral,
     gains_from_mean,
@@ -73,6 +76,11 @@ def _fmt_ev(ev: float) -> str:
 
 def _fmt_tint(t: int) -> str:
     return f"{t:+d}" if t else "0"
+
+
+def _fmt_strength(s: int) -> str:
+    """Signed strength for contrast/shadows/saturation readouts."""
+    return f"{s:+d}" if s else "0"
 
 
 class _ExportSignals(QObject):
@@ -274,6 +282,14 @@ class MainWindow(QMainWindow):
         self._lbl_ev = QLabel(_fmt_ev(0.0))
         self._lbl_k = QLabel("0 K")
         self._lbl_tint = QLabel(_fmt_tint(0))
+        self._lbl_c = QLabel(_fmt_strength(0))
+        self._lbl_s = QLabel(_fmt_strength(0))
+        # reserve each label's widest string so the toolbar never jitters
+        self._fit_label(self._lbl_ev, f"{EV_MAX:+.2f} EV")
+        self._fit_label(self._lbl_k, "+9999 K")  # sign + 4 digits; extremes widen
+        self._fit_label(self._lbl_tint, f"{TINT_MAX:+d}")
+        self._fit_label(self._lbl_c, f"{STRENGTH_MAX:+d}")
+        self._fit_label(self._lbl_s, f"{STRENGTH_MAX:+d}")
         self._act_ev_minus = self._action(
             "minus", "Exposure −⅓ EV (-)", lambda: self._step_exposure(-1)
         )
@@ -320,20 +336,19 @@ class MainWindow(QMainWindow):
             "shadows-plus", "Shadows +10 (Alt+Down)", lambda: self._step_shadows(1)
         )
         self._act_s_plus.setShortcut("Alt+Down")
+        self._add_readout(self._act_c_minus, self._lbl_c, self._act_c_plus)
+        self._add_readout(self._act_s_minus, self._lbl_s, self._act_s_plus)
+
         self._act_auto_wb = self._action(
             "temperature", "Auto white balance (A)", self._apply_auto_wb
         )
         self._act_auto_wb.setShortcut("A")
-        for act in (self._act_c_minus, self._act_c_plus, self._act_s_minus, self._act_s_plus):
-            tb.addAction(act)
-        tb.addWidget(self._gap())
+        tb.addAction(self._act_auto_wb)
 
         self._act_delete = self._action(
             "trash", "Delete to trash (Del)", self._delete_selected
         )
         self._act_delete.setShortcut("Delete")
-        tb.addSeparator()
-        tb.addAction(self._act_delete)
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -515,6 +530,11 @@ class MainWindow(QMainWindow):
         w = QWidget()
         w.setFixedWidth(width)
         return w
+
+    def _fit_label(self, label: QLabel, widest: str) -> None:
+        """Reserve the width of the widest string so the box never jitters."""
+        label.setMinimumWidth(label.fontMetrics().horizontalAdvance(widest))
+        label.setAlignment(Qt.AlignCenter)
 
     def _add_readout(self, left: QAction, label: QLabel, right: QAction) -> None:
         self._tb.addAction(left)
@@ -1175,6 +1195,8 @@ class MainWindow(QMainWindow):
         delta = self._edits.temperature_k - K_DEFAULT
         self._lbl_k.setText(f"{delta:+d} K" if delta else "0 K")
         self._lbl_tint.setText(_fmt_tint(self._edits.tint))
+        self._lbl_c.setText(_fmt_strength(self._edits.contrast))
+        self._lbl_s.setText(_fmt_strength(self._edits.shadows))
         for act in (
             self._act_ev_minus,
             self._act_ev_plus,

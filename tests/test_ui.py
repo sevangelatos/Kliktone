@@ -693,6 +693,46 @@ def test_toolbar_contrast_shadows_use_own_icons(qapp, monkeypatch):
         win.close()
 
 
+def test_readout_labels_signed_and_fixed_width(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+
+    def set_strength(which, value):
+        cur = win._edits.contrast if which == "c" else win._edits.shadows
+        step = win._step_contrast if which == "c" else win._step_shadows
+        step((value - cur) // 10)
+
+    # signed format: bare 0 at identity, sign only when non-zero
+    assert win._lbl_c.text() == "0"
+    assert win._lbl_s.text() == "0"
+    set_strength("c", 10)
+    set_strength("s", -10)
+    assert win._lbl_c.text() == "+10"
+    assert win._lbl_s.text() == "-10"
+    QApplication.processEvents()
+
+    # the reserved box never changes width across the whole sweep,
+    # including sign flips and the extremes
+    widths = {win._lbl_c.width(), win._lbl_s.width()}
+    assert 0 not in widths
+    for value in (-100, 90, -90, 0, 100, 0):
+        set_strength("c", value)
+        set_strength("s", value)
+        QApplication.processEvents()
+        assert {win._lbl_c.width(), win._lbl_s.width()} == widths
+    # the other readouts keep their reserved boxes too
+    win._step_exposure(15)
+    win._step_tint(15)
+    QApplication.processEvents()
+    assert win._lbl_ev.text() == "+5.00 EV"
+    assert win._lbl_tint.text() == "+150"
+
+
+def test_delete_button_off_toolbar(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    assert win._act_delete not in win._tb.actions()
+    assert win._act_delete in _menu_actions(win)
+
+
 def _has_dot(win, path) -> bool:
     """True when the row icon carries the orange edited-corner dot."""
     item = win._list._by_path.get(str(path))

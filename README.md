@@ -96,7 +96,10 @@ with the toolbar, so every path below has exactly one implementation.
 Toolbar, left to right: collapse list, open folder, export, export
 selected, undo, redo, reset, picker, exposure cluster, temperature
 cluster, tint cluster, contrast cluster, shadows cluster, rotate left,
-rotate right, delete; zoom cluster at the right end.
+rotate right; zoom cluster at the right end. The five adjustment
+clusters carry signed numeric readouts in fixed-width boxes, so the
+toolbar never reflows as values change. Delete lives in the Edit menu
+and on the Del key, not on the toolbar.
 
 ### Comparing (hold-to-compare)
 
