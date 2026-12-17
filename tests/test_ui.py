@@ -394,7 +394,7 @@ EXPECTED_SHORTCUTS = {
 }
 NO_SHORTCUT = {"_act_about", "_act_reveal"}
 # the approved menu tree carries no picker entry; it is toolbar-only
-TOOLBAR_ONLY = {"_act_picker", "_act_favorite"}
+TOOLBAR_ONLY = {"_act_picker", "_act_favorite", "_act_filter"}
 
 
 def _menu_actions(win) -> set:
@@ -668,6 +668,81 @@ def test_favorite_survives_edit_commit_and_reset(qapp, tmp_path):
     win._act_reset.trigger()
     raw = json.loads(sidecar_path(win._path).read_text())
     assert raw["favorite"] is True, "reset edits keeps the favorite"
+
+
+def test_filter_hides_non_favorites_and_moves_current(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._set_favorite(str(tmp_path / "c.jpg"), True)
+    win._act_filter.setChecked(True)
+    assert win._list.visible_paths() == [str(tmp_path / "c.jpg")]
+    assert win._path == str(tmp_path / "c.jpg")
+    assert win._lbl_num.text() == "1/1"
+    win._act_filter.setChecked(False)
+    assert len(win._list.visible_paths()) == 3
+
+
+def test_filter_prefers_favorite_above(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._set_favorite(str(tmp_path / "a.jpg"), True)
+    win._set_favorite(str(tmp_path / "c.jpg"), True)
+    win._list.select_row(1)
+    assert win._path == str(tmp_path / "b.jpg")
+    win._act_filter.setChecked(True)
+    assert win._path == str(tmp_path / "a.jpg"), "upward scan comes first"
+
+
+def test_filter_zero_favorites_clears_current(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._act_filter.setChecked(True)
+    assert win._list.visible_paths() == []
+    assert win._path is None
+    assert win.statusBar().currentMessage() == "0 favorites in this folder"
+    assert win._lbl_num.text() == "–/–"
+    win._act_filter.setChecked(False)
+    assert len(win._list.visible_paths()) == 3
+
+
+def test_export_all_scope_snapshots_at_click(qapp, tmp_path, monkeypatch):
+    from shutterbox import exporter as exporter_mod
+    from shutterbox.exportdialog import ExportDialog
+
+    dst = tmp_path / "dst"
+    recorded = []
+    win = _window3(qapp, tmp_path)
+    win._set_favorite(str(tmp_path / "a.jpg"), True)
+    win._act_filter.setChecked(True)
+    monkeypatch.setattr(ExportDialog, "exec", lambda self: 1)
+    monkeypatch.setattr(
+        ExportDialog,
+        "values",
+        lambda self: {
+            "fmt": "JPEG",
+            "quality": 90,
+            "downscale": False,
+            "cap": None,
+            "dst_dir": dst,
+        },
+    )
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    real_start = win._start_export_batch
+
+    def spy(targets, opts):
+        recorded.append(list(targets))
+        return real_start(targets, opts)
+
+    monkeypatch.setattr(win, "_start_export_batch", spy)
+    real_export = exporter_mod.export
+
+    def slow_export(*a, **k):
+        time.sleep(0.3)
+        return real_export(*a, **k)
+
+    monkeypatch.setattr(exporter_mod, "export", slow_export)
+    win._export_all()
+    assert recorded == [[str(tmp_path / "a.jpg")]]
+    win._act_filter.setChecked(False)  # mid-batch: the scope must not change
+    assert _wait(lambda: not win._export_running, 30000)
+    assert sorted(p.name for p in dst.iterdir()) == ["a.jpg"]
 
 
 def _gold_pixel_count(img) -> int:

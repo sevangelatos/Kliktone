@@ -12,7 +12,9 @@ current image and selection by path. Items whose sidecar differs from default
 edits get a small corner dot, and every loaded thumbnail carries a star
 badge top-right: filled gold when the photo is a favorite, a translucent
 white outline when not. Clicking a badge toggles that photo's favorite
-without moving the selection; ``favorite_clicked`` carries the path.
+without moving the selection; ``favorite_clicked`` carries the path. The
+session-only favorites filter hides every non-favorite row (hidden rows
+collapse in list mode) and ``all_paths`` then reports the visible rows.
 """
 
 from __future__ import annotations
@@ -185,6 +187,7 @@ class ImageList(QListWidget):
         self._cache: OrderedDict[str, QImage] = OrderedDict()
         self._edited: set[str] = set()
         self._favorite: set[str] = set()
+        self._filter_on = False
         self._dir: Path | None = None
         self._by_path: dict[str, QListWidgetItem] = {}
         self._pending: set[str] = set()  # queued or running thumb jobs
@@ -348,7 +351,7 @@ class ImageList(QListWidget):
             if len(self._pending) >= _THUMB_PUMP_CAP:
                 return
             item = self.item(row)
-            if item is None:
+            if item is None or item.isHidden():
                 continue
             path_str = item.data(Qt.UserRole)
             if path_str in self._cache or path_str in self._pending:
@@ -474,7 +477,27 @@ class ImageList(QListWidget):
 
     # -- queries ----------------------------------------------------------------
     def all_paths(self) -> list[str]:
-        return [p for p in (self.path_of(i) for i in range(self.count())) if p]
+        """Visible rows in list order; favorites when the filter is on (D6)."""
+        return self.visible_paths()
+
+    def visible_paths(self) -> list[str]:
+        """Paths of the rows the view shows; empty when filtered to nothing."""
+        return [
+            self.item(i).data(Qt.UserRole)
+            for i in range(self.count())
+            if not self.item(i).isHidden()
+        ]
+
+    @property
+    def filter_on(self) -> bool:
+        return self._filter_on
+
+    def set_favorite_filter(self, on: bool) -> None:
+        """Hide every non-favorite row (plan D5); hidden rows collapse."""
+        on = bool(on)
+        self._filter_on = on
+        for path_str, item in self._by_path.items():
+            item.setHidden(on and path_str not in self._favorite)
 
     def selected_paths(self) -> list[str]:
         return [i.data(Qt.UserRole) for i in self.selectedItems()]

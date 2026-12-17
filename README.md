@@ -46,7 +46,8 @@ with the toolbar, so every path below has exactly one implementation.
      --select`, `dolphin --select`, `caja --select`, bare `nemo`);
      folder-only managers (`thunar`, `pcmanfm`) open the folder; `xdg-open`
      on the folder is the last resort.
-2. **File → Export all…** (`Ctrl+E`, every JPEG in the scanned folder) and
+2. **File → Export all…** (`Ctrl+E`, every JPEG in the scanned folder —
+   the favorites when the favorites-only filter is on) and
    **File → Export selected…** (`Ctrl+Shift+E`, the list selection) — dialog: JPEG/HEIC (quality defaults 90/50), optional
    downscale to a largest-side cap (presets Original/6000/4096/2048/1024/
    custom, never upscales), destination folder (remembered; defaults to
@@ -107,6 +108,18 @@ two step buttons sit adjacent with the signed numeric readout in a
 fixed-width box after them, so the toolbar never reflows as values
 change. Rotate and delete live in the Edit menu and on their keys
 (Ctrl+Left/Ctrl+Right and Del), not on the toolbar.
+
+### Favorites and filter
+
+`S` or the toolbar star toggles the current photo's favorite; clicking a
+thumbnail's star badge toggles that photo without moving the selection.
+The toolbar funnel button shows favorites only for the session: the list
+hides every other row, the current image falls to the nearest favorite
+(upward first), and with zero favorites the list empties and the status bar
+notes "0 favorites in this folder". Export all takes the visible rows, so
+with the filter on it exports the favorites; the scope is snapshotted when
+the batch starts. The favorite is a `favorite` bool in the sidecar outside
+the edits: reset, undo and copy/paste never touch it.
 
 ### Comparing (hold-to-compare)
 
@@ -259,7 +272,8 @@ license): 20 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
 rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour), the
 export tray glyph (`export`), the reset-edits glyph (`refresh`, a clock ring
 with a counter-clockwise arrow), the favorite star pair (`star`,
-`star-filled`) and the application icon (`camera-vintage`, a
+`star-filled`), the favorites-filter glyph (`funnel-star`) and the
+application icon (`camera-vintage`, a
 flat-colour stylised 1900s box camera, window icon and About box) are
 hand-drawn for this project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
 list.

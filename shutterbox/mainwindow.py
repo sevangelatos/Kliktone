@@ -353,6 +353,14 @@ class MainWindow(QMainWindow):
         self._act_favorite.setShortcut("S")
         tb.addAction(self._act_favorite)
 
+        # favorites-only filter: toolbar-only and session-only (plan D5).
+        # toggled, not triggered: programmatic setChecked must apply too.
+        self._act_filter = QAction(icon("funnel-star"), "Favorites only", self)
+        self._act_filter.setCheckable(True)
+        self._act_filter.toggled.connect(self._toggle_filter)
+        self._icon_actions.append((self._act_filter, "funnel-star"))
+        tb.addAction(self._act_filter)
+
         self._act_delete = self._action(
             "trash", "Delete to trash (Del)", self._delete_selected
         )
@@ -611,11 +619,50 @@ class MainWindow(QMainWindow):
         if path_str == self._path:
             self._favorite = favorite
             self._update_favorite_action()
+        if self._list.filter_on:
+            self._list.set_favorite_filter(True)  # re-hide with the new flag
+            visible = self._list.visible_paths()
+            if not visible:
+                self._clear_current()
+                self.statusBar().showMessage("0 favorites in this folder", 8000)
+            elif path_str == self._path and not favorite:
+                self._select_nearest_favorite(visible)
+            self._update_number()
+            self._refresh_edit_ui()
 
     def _update_favorite_action(self) -> None:
         self._act_favorite.setIcon(
             icon("star-filled") if self._favorite else icon("star")
         )
+
+    # -- favorites-only filter (plan D5/D3/D4) ---------------------------------
+    def _toggle_filter(self, checked: bool) -> None:
+        self._list.set_favorite_filter(checked)
+        if checked:
+            visible = self._list.visible_paths()
+            if not visible:
+                self._clear_current()
+                self.statusBar().showMessage("0 favorites in this folder", 8000)
+                return
+            self._select_nearest_favorite(visible)
+        self._update_number()
+        self._refresh_edit_ui()
+
+    def _select_nearest_favorite(self, visible: list[str]) -> None:
+        """Keep a visible current image, else the nearest favorite (D3)."""
+        cur_row = self._list.row_of(self._path)
+        if self._path in visible and cur_row is not None:
+            return
+        rows = {p: self._list.row_of(p) for p in visible}
+        if cur_row is None:
+            target = visible[0]
+        else:
+            above = [p for p in visible if rows[p] < cur_row]
+            below = [p for p in visible if rows[p] > cur_row]
+            target = above[-1] if above else (below[0] if below else visible[0])
+        self._list.select_row(rows[target])
+        if self._path != target:
+            self.open_image(target)
 
     # -- toolbar handlers ------------------------------------------------------------
     def _on_open_folder(self) -> None:
@@ -792,9 +839,9 @@ class MainWindow(QMainWindow):
         self._about_box().exec()
 
     def _update_number(self) -> None:
-        n = self._list.count()
-        row = self._list.currentRow()
-        self._lbl_num.setText(f"{row + 1}/{n}" if n else "–/–")
+        vis = self._list.visible_paths()
+        row = vis.index(self._path) if self._path in vis else -1
+        self._lbl_num.setText(f"{row + 1}/{len(vis)}" if vis else "–/–")
 
     def _rotate(self, direction: str) -> None:
         """Rotate the current image one quarter-turn (decision 7).
@@ -1131,13 +1178,16 @@ class MainWindow(QMainWindow):
             if sel:
                 self.open_image(sel[0])
         else:
-            self._path = None
-            self._edits = Edits()
-            self._preview.clear()
-            self._swatch.hide()
-            self._update_number()
-            self._update_info_bar()
-            self._refresh_edit_ui()
+            self._clear_current()
+
+    def _clear_current(self) -> None:
+        self._path = None
+        self._edits = Edits()
+        self._preview.clear()
+        self._swatch.hide()
+        self._update_number()
+        self._update_info_bar()
+        self._refresh_edit_ui()
 
     # -- export --------------------------------------------------------------------------------
     def _export_all(self) -> None:
@@ -1335,7 +1385,7 @@ class MainWindow(QMainWindow):
         ):
             act.setEnabled(has_img)
         self._act_export.setEnabled(
-            self._list.count() > 0 and not self._export_running
+            bool(self._list.visible_paths()) and not self._export_running
         )
         self._act_export_sel.setEnabled(
             bool(self._list.selected_paths()) and not self._export_running
