@@ -214,6 +214,7 @@ class Preview(QGraphicsView):
         self._hist_enabled = False
         self._hist_frame: np.ndarray | None = None
         self._hist_counts: np.ndarray | None = None
+        self._hist_pixmap: QPixmap | None = None
 
     # -- loading -------------------------------------------------------------
     def load(self, path: str | Path) -> None:
@@ -318,38 +319,51 @@ class Preview(QGraphicsView):
 
     def _update_hist(self) -> None:
         if not self._hist_enabled:
+            self._hist_pixmap = None
             return
         frame = self._hist_frame
         if frame is None and self._lin_proxy is not None:
             frame = render(self._lin_proxy, self._edits)
         if frame is None:
             self._hist_counts = None
+            self._hist_pixmap = None
             return
         self._hist_frame = frame
         self._hist_counts = histogram.rgb_counts(frame)
+        # Cache the render as a pixmap to avoid expensive polyline draws on every paintEvent
+        pm = QPixmap(HIST_W, HIST_H)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.fillRect(0, 0, HIST_W, HIST_H, QColor(0, 0, 0, 110))
+        peak = max(1, int(self._hist_counts.max()))
+        for c in range(3):
+            p.setPen(QPen(QColor(*_HIST_COLORS[c]), 1))
+            pts = []
+            for i in range(self._hist_counts.shape[1]):
+                x = 1 + i * (HIST_W - 2) / (self._hist_counts.shape[1] - 1)
+                y = HIST_H - 1 - self._hist_counts[c, i] * (HIST_H - 2) / peak
+                pts.append(QPoint(int(round(x)), int(round(y))))
+            p.drawPolyline(pts)
+        p.end()
+        self._hist_pixmap = pm
+        # explicitly dirty the histogram area so it repaints even when the image doesn't overlap
+        vp = self.viewport()
+        left = vp.width() - HIST_MARGIN - HIST_W
+        top = vp.height() - HIST_MARGIN - HIST_H
+        vp.update(QRect(left, top, HIST_W, HIST_H))
 
     def paintEvent(self, event):  # noqa: N802
         super().paintEvent(event)
-        counts = self._hist_counts if self._hist_enabled else None
-        if counts is None:
+        pm = self._hist_pixmap if self._hist_enabled else None
+        if pm is None:
             return
         vp = self.viewport()
         left = vp.width() - HIST_MARGIN - HIST_W
         top = vp.height() - HIST_MARGIN - HIST_H
         if left < 0 or top < 0:
             return
-        rect = QRect(left, top, HIST_W, HIST_H)
         p = QPainter(vp)
-        p.fillRect(rect, QColor(0, 0, 0, 110))
-        peak = max(1, int(counts.max()))
-        for c in range(3):
-            p.setPen(QPen(QColor(*_HIST_COLORS[c]), 1))
-            pts = []
-            for i in range(counts.shape[1]):
-                x = rect.left() + 1 + i * (rect.width() - 2) / (counts.shape[1] - 1)
-                y = rect.bottom() - 1 - counts[c, i] * (rect.height() - 2) / peak
-                pts.append(QPoint(int(round(x)), int(round(y))))
-            p.drawPolyline(pts)
+        p.drawPixmap(left, top, pm)
         p.end()
 
     def _maybe_request_full(self, debounce: bool) -> None:
