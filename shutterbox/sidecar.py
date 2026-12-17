@@ -1,8 +1,14 @@
 """Sidecar JSON storage: ``<stem>.json`` next to each JPEG.
 
-Schema: ``{"version": 1, "edits": {...}}``. Writes are atomic (tmp +
-``os.replace``). A corrupt file is renamed to ``<stem>.json.corrupt`` once
-and defaults are returned with a warning for the status bar.
+Schema v2 (plan Rev 5 decision 1): ``{"version": 2, "exposure_ev": float,
+"wb_gain": [r, g, b], "contrast": int, "shadows": int}`` — flat, gains are
+the source of truth. Writes are atomic (tmp + ``os.replace``) and every
+write is v2.
+
+v1 sidecars are NOT migrated and NOT deleted: on load a v1 file is ignored
+(defaults returned, no warning) and the first new edit overwrites the path
+with v2. A corrupt file is renamed to ``<stem>.json.corrupt`` once and
+defaults are returned with a warning for the status bar.
 """
 
 from __future__ import annotations
@@ -13,7 +19,7 @@ from pathlib import Path
 
 from .pipeline import DEFAULT_EDITS, Edits
 
-SIDECAR_VERSION = 1
+SIDECAR_VERSION = 2
 
 
 def sidecar_path(jpeg_path: str | Path) -> Path:
@@ -33,7 +39,11 @@ def _quarantine(p: Path) -> None:
 
 
 def load(jpeg_path: str | Path) -> tuple[Edits, str | None]:
-    """Return ``(edits, warning)``. Missing file -> defaults, no warning."""
+    """Return ``(edits, warning)``. Missing file -> defaults, no warning.
+
+    A v1 file is ignored silently (plan: Rev 5 decision 1) and left on disk
+    untouched; it is replaced by v2 on the first save.
+    """
     p = sidecar_path(jpeg_path)
     if not p.exists():
         return DEFAULT_EDITS, None
@@ -47,8 +57,10 @@ def load(jpeg_path: str | Path) -> tuple[Edits, str | None]:
         return DEFAULT_EDITS, f"corrupt sidecar {p.name} renamed to {p.name}.corrupt"
 
     version = raw.get("version")
+    if version == 1:
+        # Ignored, not migrated, not deleted (decision 1).
+        return DEFAULT_EDITS, None
     if version != SIDECAR_VERSION:
-        # Plan: unknown version > 1 -> warn + defaults (file is left intact).
         if isinstance(version, int) and version > SIDECAR_VERSION:
             warn = (
                 f"sidecar {p.name} has version {version} "
@@ -61,21 +73,17 @@ def load(jpeg_path: str | Path) -> tuple[Edits, str | None]:
             )
         return DEFAULT_EDITS, warn
 
-    edits_raw = raw.get("edits")
-    if not isinstance(edits_raw, dict):
-        _quarantine(p)
-        return DEFAULT_EDITS, f"corrupt sidecar {p.name} renamed to {p.name}.corrupt"
     try:
-        return Edits.from_dict(edits_raw), None  # unknown keys ignored
+        return Edits.from_dict(raw), None  # unknown keys ignored
     except (TypeError, ValueError):
         _quarantine(p)
         return DEFAULT_EDITS, f"corrupt sidecar {p.name} renamed to {p.name}.corrupt"
 
 
 def save(jpeg_path: str | Path, edits: Edits) -> Path:
-    """Atomically write the sidecar; returns the sidecar path."""
+    """Atomically write the v2 sidecar; returns the sidecar path."""
     p = sidecar_path(jpeg_path)
-    payload = {"version": SIDECAR_VERSION, "edits": edits.to_dict()}
+    payload = {"version": SIDECAR_VERSION, **edits.to_dict()}
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, p)

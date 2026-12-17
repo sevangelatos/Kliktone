@@ -40,8 +40,9 @@ from .imagelist import ImageList
 from .pipeline import (
     DEFAULT_EDITS,
     Edits,
+    deviation_from_neutral,
+    gains_from_mean,
     linear_to_srgb,
-    neutralize,
 )
 from .preview import Preview
 from .sidecar import load as load_sidecar
@@ -380,25 +381,22 @@ class MainWindow(QMainWindow):
             return
         mean = patch.reshape(-1, 3).mean(axis=0)
         try:
-            res = neutralize(mean)
+            gains = gains_from_mean(mean)
         except ValueError:
             self.statusBar().showMessage("cannot sample that patch", 5000)
             return
-        if res is None:
+        if deviation_from_neutral(mean) <= 0.01:
             self.statusBar().showMessage(f"patch already neutral at {x},{y}", 6000)
             return
-        k, tint = res
-        new = dataclasses.replace(self._edits, temperature_k=k, tint=tint)
-        clamped = new.temperature_k != k or new.tint != tint
-        self._commit(new)  # K + tint as ONE undo step
+        new = dataclasses.replace(self._edits, wb_gain=tuple(gains))
+        self._commit(new)  # exact gains as ONE undo step (decision 6)
+        k, tint = new.temperature_k, new.tint  # display-only readout (decision 2)
         srgb = (np.clip(linear_to_srgb(mean.reshape(1, 1, 3)), 0, 1) * 255).astype(np.uint8)[0, 0]
         pm = QPixmap(16, 16)
         pm.fill(QColor(int(srgb[0]), int(srgb[1]), int(srgb[2])))
         self._swatch.setPixmap(pm)
         self._swatch.show()
         msg = f"patch {x},{y} → {k} K, tint {tint:+d}"
-        if clamped:
-            msg += " — WB range exceeded — clamped"
         if self._preview.scale_factor() < 1.0:
             msg += " — zoom in for precise sampling"
         self.statusBar().showMessage(msg, 8000)

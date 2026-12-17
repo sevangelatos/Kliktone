@@ -38,7 +38,7 @@ def _locus_patch_srgb(t_k: float, level: float = 0.45) -> tuple:
 
     render applies gains g(k) = bb(K_DEFAULT)/bb(k) (renormalised), so a
     patch whose cast is bb(k)/bb(K_DEFAULT) neutralises exactly at grid
-    point k with tint 0. ``t_k`` must be on the 200 K slider grid.
+    point k with tint 0. ``t_k`` must be on the 250 K slider grid (Rev 5).
     """
     base = blackbody_rgb(K_DEFAULT) / blackbody_rgb(t_k)
     base = 1.0 / base
@@ -98,14 +98,14 @@ def _select_first(win):
 # -- picker -----------------------------------------------------------------------
 def test_picker_neutralizes_patch_in_one_undo_step(qapp, tmp_path):
     # A cast that sits exactly on the (K, tint) slider grid is what the model
-    # can invert exactly; K_STEP=200 from 2000, so 4400 is a grid point.
-    patch = _locus_patch_srgb(4400)
+    # can invert exactly; K_STEP=250 from 1750, so 4500 is a grid point.
+    patch = _locus_patch_srgb(4500)
     win, d = _window_with(qapp, {"warm.jpg": (300, 200, patch)})
     _select_first(win)
     win._preview.picker_clicked.emit(150, 100)
     _wait(lambda: (d / "warm.json").exists())
     edits, _ = load_sidecar(d / "warm.jpg")
-    assert edits.temperature_k == 4400
+    assert edits.temperature_k == 4500
     assert edits.tint == 0
     assert edits.exposure_ev == 0.0  # exposure untouched
 

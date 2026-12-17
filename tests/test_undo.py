@@ -7,7 +7,7 @@ from shutterbox.undo import CAP, UndoStack
 
 A = Edits()
 B = Edits(exposure_ev=1 / 3)
-C = Edits(exposure_ev=2 / 3, temperature_k=6000)
+C = Edits(exposure_ev=2 / 3, wb_gain=(1.3, 1.0, 0.75))
 
 
 def test_push_undo_redo_ordering():
@@ -69,7 +69,7 @@ def test_default_cap_is_200():
 
 def test_seeded_floor_stops_at_sidecar_baseline():
     st = UndoStack()
-    baseline = Edits(exposure_ev=1 / 3, temperature_k=6000)  # from sidecar
+    baseline = Edits(exposure_ev=1 / 3, wb_gain=(1.3, 1.0, 0.75))  # from sidecar
     st.seed(baseline)
     st.push(Edits(exposure_ev=2 / 3))
     st.push(Edits(exposure_ev=1.0))

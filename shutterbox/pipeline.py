@@ -1,33 +1,52 @@
-"""Pure image pipeline: edits model, sRGB linear light, WB model, render, solver.
+"""Pure image pipeline: edits model (v2), sRGB linear light, WB model, render.
 
 No Qt imports here. Image buffers are numpy arrays; coefficient maths is
 float64, per-pixel work is float32 (see plan: "sRGB EOTF/OETF vectorised in
 numpy float32").
+
+Edits v2 (plan Rev 5 decision 1): the stored white balance is a per-channel
+linear gain vector (luminance 1), the source of truth. K/tint are display
+only: the toolbar readout derives a (K, tint) pair from the stored gains by
+least-squares inversion over the grid (decision 2). Contrast and shadows are
+tone LUTs applied after the OETF, in sRGB space (decisions 4-5).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import functools
+import math
 from pathlib import Path
 
 import numpy as np
 
 # --------------------------------------------------------------------------
-# Ranges and steps (plan: Decisions table)
+# Ranges and steps (plan: Rev 5 decisions 3, 4)
 # --------------------------------------------------------------------------
 EV_MIN, EV_MAX = -5.0, 5.0
 EV_STEP = 1.0 / 3.0
-K_MIN, K_MAX, K_STEP = 2000, 10000, 200
+# Grid floor 1750 K: the Kim-et-al planck model is valid from 1667 K and a
+# 500 K floor folds the log-gain manifold three times (at K = 1000, 1250,
+# 1750); 1750-100000 measured 0 fold-backs and 0 duplicate gain vectors
+# (394 points). The ceiling extrapolates tamed and monotonic.
+K_MIN, K_MAX, K_STEP = 1750, 100000, 250
+# 5500 K is on the 250 K grid anchored at 1750 ((5500-1750) % 250 == 0);
+# wb_gains(K_DEFAULT, 0) == 1 exactly.
+K_DEFAULT = 5500
 TINT_MIN, TINT_MAX, TINT_STEP = -150, 150, 10
-# Neutral reference and default. NOTE: 5500 K is NOT on the 200 K grid
-# anchored at 2000 (5500 % 200 == 100), and no anchor makes both the range
-# endpoints and 5500 reachable with uniform 200 K steps; the default is
-# therefore 5600 K (see plan Rev 4 note). wb_gains(K_DEFAULT) == 1 exactly.
-K_DEFAULT = 5600
-
 # Tint acts as a green-channel gain: 1 - TINT_GREEN_SCALE * tint.
 # tint > 0 = magenta (green cut), tint < 0 = green (plan: WB direction).
 TINT_GREEN_SCALE = 0.002
+
+# Tone-curve shape constants (plan: decision 22, named and tunable).
+CONTRAST_SLOPE_MAX = 0.5  # slope parameter s on the S-curve, at strength 100
+SHADOWS_MASK_EXP = 2  # darks mask weight = (1 - lum)^p
+SHADOWS_GAIN_MAX = 1.0  # max relative lift at pure darks, at strength 100
+TONE_LUT_SIZE = 4096
+CONTRAST_STEP = 10  # slider/keyboard step per press
+SHADOWS_STEP = 10
+
+STRENGTH_MIN, STRENGTH_MAX = -100, 100
 
 _SRGB_LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
 
@@ -38,7 +57,7 @@ _BB_EPS = 1e-6
 
 
 # --------------------------------------------------------------------------
-# Edits
+# Snapping
 # --------------------------------------------------------------------------
 def _snap_ev(ev: float) -> float:
     """Clamp to range and snap to the 1/3-stop grid (round(ev*3)/3)."""
@@ -46,57 +65,117 @@ def _snap_ev(ev: float) -> float:
     return round(ev * 3.0) / 3.0
 
 
-def _snap_k(k: int) -> int:
-    k = min(max(int(round(k)), K_MIN), K_MAX)
+def _snap_k(k: float) -> int:
+    k = min(max(float(k), K_MIN), K_MAX)
     return K_MIN + int(round((k - K_MIN) / K_STEP)) * K_STEP
 
 
-def _snap_tint(t: int) -> int:
-    t = min(max(int(round(t)), TINT_MIN), TINT_MAX)
+def _snap_tint(t: float) -> int:
+    t = min(max(float(t), TINT_MIN), TINT_MAX)
     return int(round(t / TINT_STEP)) * TINT_STEP
+
+
+def _snap_strength(s: float) -> int:
+    return int(min(max(int(round(s)), STRENGTH_MIN), STRENGTH_MAX))
+
+
+# --------------------------------------------------------------------------
+# Edits (v2)
+# --------------------------------------------------------------------------
+IDENTITY_GAIN = (1.0, 1.0, 1.0)
 
 
 @dataclasses.dataclass(frozen=True)
 class Edits:
-    """The three editable values. Instances are always on-grid (snapped)."""
+    """The stored edit state. Gains are the source of truth; K/tint are derived.
+
+    Instances are always on-grid for K/tint after a slider step (snap-then-
+    step, decision 6) but gains may be off-manifold when set by the picker or
+    auto-WB (decision 6 allows exact off-grid gains).
+    """
 
     exposure_ev: float = 0.0
-    temperature_k: int = K_DEFAULT
-    tint: int = 0
+    wb_gain: tuple[float, float, float] = IDENTITY_GAIN
+    contrast: int = 0
+    shadows: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "exposure_ev", _snap_ev(self.exposure_ev))
-        object.__setattr__(self, "temperature_k", _snap_k(self.temperature_k))
-        object.__setattr__(self, "tint", _snap_tint(self.tint))
+        object.__setattr__(
+            self,
+            "wb_gain",
+            (
+                float(self.wb_gain[0]),
+                float(self.wb_gain[1]),
+                float(self.wb_gain[2]),
+            ),
+        )
+        if not all(
+            math.isfinite(v) and v > 0.0 for v in self.wb_gain
+        ):  # reject garbage gains at the boundary so sidecar.load quarantines
+            raise ValueError("wb_gain must be three finite positive values")
+        object.__setattr__(self, "contrast", _snap_strength(self.contrast))
+        object.__setattr__(self, "shadows", _snap_strength(self.shadows))
 
     def to_dict(self) -> dict:
         return {
             "exposure_ev": self.exposure_ev,
-            "temperature_k": self.temperature_k,
-            "tint": self.tint,
+            "wb_gain": [self.wb_gain[0], self.wb_gain[1], self.wb_gain[2]],
+            "contrast": self.contrast,
+            "shadows": self.shadows,
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> "Edits":
         """Unknown keys are ignored; missing keys fall back to defaults."""
+        gain = d.get("wb_gain", IDENTITY_GAIN)
+        if not isinstance(gain, (list, tuple)) or len(gain) != 3:
+            raise ValueError("wb_gain must be three numbers")
         return cls(
             exposure_ev=float(d.get("exposure_ev", 0.0)),
-            temperature_k=int(d.get("temperature_k", K_DEFAULT)),
-            tint=int(d.get("tint", 0)),
+            wb_gain=(float(gain[0]), float(gain[1]), float(gain[2])),
+            contrast=int(d.get("contrast", 0)),
+            shadows=int(d.get("shadows", 0)),
         )
 
+    # -- display-only WB pair (decision 2) ---------------------------------
+    @property
+    def temperature_k(self) -> int:
+        """Nearest manifold K for the stored gains; never stored."""
+        return _invert_cached(self.wb_gain)[0]
+
+    @property
+    def tint(self) -> int:
+        """Nearest manifold tint for the stored gains; never stored."""
+        return _invert_cached(self.wb_gain)[1]
+
+    # -- steps -------------------------------------------------------------
     def with_exposure_steps(self, n: int) -> "Edits":
         return dataclasses.replace(
             self, exposure_ev=_snap_ev(self.exposure_ev + n * EV_STEP)
         )
 
     def with_temperature_steps(self, n: int) -> "Edits":
-        return dataclasses.replace(
-            self, temperature_k=_snap_k(self.temperature_k + n * K_STEP)
-        )
+        """Snap-then-step (decision 6): snap gains to the grid, then step K."""
+        k, t = invert_gains(self.wb_gain)
+        k = _snap_k(k + n * K_STEP)
+        return dataclasses.replace(self, wb_gain=tuple(wb_gains(k, t)))
 
     def with_tint_steps(self, n: int) -> "Edits":
-        return dataclasses.replace(self, tint=_snap_tint(self.tint + n * TINT_STEP))
+        """Snap-then-step (decision 6): snap gains to the grid, then step tint."""
+        k, t = invert_gains(self.wb_gain)
+        t = _snap_tint(t + n * TINT_STEP)
+        return dataclasses.replace(self, wb_gain=tuple(wb_gains(k, t)))
+
+    def with_contrast_steps(self, n: int) -> "Edits":
+        return dataclasses.replace(
+            self, contrast=_snap_strength(self.contrast + n * CONTRAST_STEP)
+        )
+
+    def with_shadows_steps(self, n: int) -> "Edits":
+        return dataclasses.replace(
+            self, shadows=_snap_strength(self.shadows + n * SHADOWS_STEP)
+        )
 
     def is_default(self) -> bool:
         return self == DEFAULT_EDITS
@@ -209,9 +288,10 @@ def blackbody_rgb(t: float) -> np.ndarray:
 def wb_gains(temperature_k: int, tint: int) -> np.ndarray:
     """Per-channel WB gain vector, renormalised to luminance 1.
 
-    g(T) = B(5500) / B(T) per channel (higher K = warmer), tint scales the
-    green channel, then the whole vector is renormalised so WB/tint never
-    change brightness (exposure is the only brightness control).
+    g(T) = B(5500) / B(T) per channel (higher K = warmer correction), tint
+    scales the green channel, then the whole vector is renormalised so
+    WB/tint never change brightness (exposure is the only brightness
+    control).
     """
     base = blackbody_rgb(K_DEFAULT) / blackbody_rgb(temperature_k)
     g = base * np.array([1.0, 1.0 - TINT_GREEN_SCALE * tint, 1.0])
@@ -220,18 +300,70 @@ def wb_gains(temperature_k: int, tint: int) -> np.ndarray:
 
 
 def render_linear(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
-    """Apply WB gains and exposure in linear light; returns float32 linear."""
-    g = wb_gains(edits.temperature_k, edits.tint).astype(np.float32)
+    """Apply stored WB gains and exposure in linear light; float32 linear."""
+    g = np.asarray(edits.wb_gain, dtype=np.float32)
     lin = np.asarray(linear_rgb, dtype=np.float32) * g * np.float32(
         2.0**edits.exposure_ev
     )
     return np.clip(lin, 0.0, None).astype(np.float32)
 
 
+# --------------------------------------------------------------------------
+# Tone LUTs (decisions 4-5): applied after the OETF, in sRGB space
+# --------------------------------------------------------------------------
+@functools.lru_cache(maxsize=256)
+def contrast_lut(strength: int) -> np.ndarray:
+    """S-curve LUT: anchors (0,0), (0.5,0.5), (1,1) at every strength.
+
+    f(x) = (1-s)*x + s*smoothstep(x) with s = CONTRAST_SLOPE_MAX*strength/100
+    in [-0.5, 0.5]; positive steepens the mid-tone slope, negative flattens
+    it, 0 is the identity. smoothstep keeps both endpoints exact.
+    """
+    s = CONTRAST_SLOPE_MAX * strength / 100.0
+    x = np.linspace(0.0, 1.0, TONE_LUT_SIZE, dtype=np.float64)
+    smooth = x * x * (3.0 - 2.0 * x)
+    return ((1.0 - s) * x + s * smooth).astype(np.float32)
+
+
+@functools.lru_cache(maxsize=256)
+def shadows_gain_lut(strength: int) -> np.ndarray:
+    """Per-luminance multiplicative gain LUT for the shadows stage.
+
+    gain(lum) = 1 + (strength/100)*SHADOWS_GAIN_MAX*(1-lum)^SHADOWS_MASK_EXP.
+    Positive lifts the darks, negative deepens them; lum 0 and lum 1 give the
+    endpoints: pure black stays 0 (0 * anything) and pure white stays 1
+    (gain(1) == 1), at every strength.
+    """
+    lum = np.linspace(0.0, 1.0, TONE_LUT_SIZE, dtype=np.float64)
+    weight = (1.0 - lum) ** SHADOWS_MASK_EXP
+    gain = 1.0 + (strength / 100.0) * SHADOWS_GAIN_MAX * weight
+    return gain.astype(np.float32)
+
+
+def _apply_lut(lut: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Sample a [0,1]-indexed LUT at float32 x in [0,1] with linear interp."""
+    xc = np.clip(x, 0.0, 1.0)
+    pos = xc * (TONE_LUT_SIZE - 1)
+    i0 = np.floor(pos).astype(np.int64)
+    i1 = np.minimum(i0 + 1, TONE_LUT_SIZE - 1)
+    frac = (pos - i0).astype(np.float32)
+    return lut[i0] * (1.0 - frac) + lut[i1] * frac
+
+
 def render(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
-    """Full edit pipeline: linear buffer in, uint8 sRGB out (clip, OETF)."""
+    """Full edit pipeline (decision 5): linearise (caller) -> WB gains +
+    exposure (linear) -> OETF -> contrast LUT -> shadows LUT -> uint8."""
     srgb = linear_to_srgb(render_linear(linear_rgb, edits))
-    return np.clip(np.round(srgb * 255.0), 0, 255).astype(np.uint8)
+    x = _apply_lut(contrast_lut(edits.contrast), srgb)
+    lum = _apply_lut(
+        shadows_gain_lut(edits.shadows),
+        np.clip(x @ _SRGB_LUMA.astype(np.float32), 0.0, 1.0),
+    )
+    y = x * lum[..., None]
+    # clip: the shadows gain can exceed 1 on saturated hues (e.g. pure red
+    # under a strong lift) even though luminance-1 gains never push neutral
+    # greys above 1.
+    return np.clip(np.round(np.clip(y, 0.0, 1.0) * 255.0), 0, 255).astype(np.uint8)
 
 
 def linearise(uint8_rgb: np.ndarray) -> np.ndarray:
@@ -240,45 +372,66 @@ def linearise(uint8_rgb: np.ndarray) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------
-# Neutralising solver
+# Gains <-> manifold (decisions 2, 6)
 # --------------------------------------------------------------------------
-def _neutral_deviation(mean: np.ndarray) -> float:
-    """Worst per-channel relative deviation from R=G=B."""
-    m = float(mean.mean())
-    return float(np.max(np.abs(mean / m - 1.0)))
+def gains_from_mean(mean) -> np.ndarray:
+    """Exact per-channel inverse of a patch mean, luminance-normalised.
 
-
-def neutralize(patch_mean_rgb) -> "tuple[int, int] | None":
-    """Solve (temperature_k, tint) that makes a patch neutral.
-
-    ``patch_mean_rgb`` is the patch mean in *linear* light. Returns the grid
-    point minimising squared log-gain error over the full 41x31 (K, tint)
-    slider grid, or None when the patch is already within 1% of neutral.
-
-    The grid is small (1271 points, sub-millisecond), so the search is an
-    exhaustive scan rather than coarse-to-fine: that is what guarantees the
-    result equals the argmin of an independent brute-force search (Stage 1
-    check) while always landing on a representable slider point.
+    Used by the picker and auto-WB to store off-grid gains exactly
+    (decision 6). The input is never modified.
     """
-    mean = np.asarray(patch_mean_rgb, dtype=np.float64)
-    if mean.shape != (3,) or not np.all(np.isfinite(mean)) or np.any(mean <= 0.0):
+    m = np.asarray(mean, dtype=np.float64)
+    if m.shape != (3,) or not np.all(np.isfinite(m)) or np.any(m <= 0.0):
         raise ValueError("patch mean must be three finite positive values")
-    if _neutral_deviation(mean) <= 0.01:
-        return None
+    req = 1.0 / m
+    return req / float(_SRGB_LUMA @ req)
 
-    req = 1.0 / mean
-    req = req / float(_SRGB_LUMA @ req)  # renormalise to luminance 1
-    log_req = np.log(req)
 
-    best_err = np.inf
-    best_pt: tuple[int, int] | None = None
-    for k in range(K_MIN, K_MAX + 1, K_STEP):
-        base = blackbody_rgb(K_DEFAULT) / blackbody_rgb(k)
-        for tint in range(TINT_MIN, TINT_MAX + 1, TINT_STEP):
-            g = base * np.array([1.0, 1.0 - TINT_GREEN_SCALE * tint, 1.0])
-            g = g / float(_SRGB_LUMA @ g)
-            err = float(np.sum((np.log(g) - log_req) ** 2))
-            if err < best_err:
-                best_err = err
-                best_pt = (k, tint)
-    return best_pt
+def deviation_from_neutral(mean) -> float:
+    """Worst per-channel relative deviation from R=G=B (for the 1% test)."""
+    m = float(np.asarray(mean, dtype=np.float64).mean())
+    return float(np.max(np.abs(np.asarray(mean, dtype=np.float64) / m - 1.0)))
+
+
+# The grid is built once, lazily: 394 K points x 31 tints = 12214 log-gain
+# rows. Inversion is a vectorised nearest-neighbour pass over it (measured
+# ~0.1-1 ms per call; the loop-scan it replaces cost ~50 ms).
+@functools.lru_cache(maxsize=1)
+def _grid_log_gains() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ks = np.arange(K_MIN, K_MAX + 1, K_STEP, dtype=np.int64)
+    ts = np.arange(TINT_MIN, TINT_MAX + 1, TINT_STEP, dtype=np.int64)
+    base = np.stack(
+        [blackbody_rgb(K_DEFAULT) / blackbody_rgb(k) for k in ks]
+    )  # (n_k, 3)
+    green = 1.0 - TINT_GREEN_SCALE * ts.astype(np.float64)  # (n_t,)
+    rows = np.empty((len(ts), len(ks), 3), dtype=np.float64)
+    for i, g in enumerate(green):
+        v = base * np.array([1.0, g, 1.0])
+        v /= (v @ _SRGB_LUMA)[..., None]
+        rows[i] = np.log(v)
+    log_gains = rows.reshape(len(ks) * len(ts), 3)  # t-major: j = i_t*n_k + i_k
+    kk = np.tile(ks, len(ts))
+    tt = np.repeat(ts, len(ks))
+    return log_gains, kk, tt
+
+
+@functools.lru_cache(maxsize=4096)
+def _invert_cached(gain: tuple[float, float, float]) -> tuple[int, int]:
+    return invert_gains(gain)
+
+
+def invert_gains(gain) -> tuple[int, int]:
+    """Nearest manifold (K, tint) for a gain vector, in log-gain space.
+
+    Display only: the input is never modified and off-manifold gains keep
+    their stored value (decision 2). Returns the grid point minimising the
+    squared log-gain error over the 394x31 grid.
+    """
+    g = np.asarray(gain, dtype=np.float64)
+    if g.shape != (3,) or not np.all(np.isfinite(g)) or np.any(g <= 0.0):
+        raise ValueError("gain must be three finite positive values")
+    log_g = np.log(g)
+    log_gains, ks, ts = _grid_log_gains()
+    err = np.sum((log_gains - log_g) ** 2, axis=1)
+    i = int(np.argmin(err))
+    return int(ks[i]), int(ts[i])

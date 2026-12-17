@@ -1,15 +1,17 @@
-"""Stage 1 checks for pipeline.py (plan: Stage 1 Checks)."""
+"""Stage 1 checks for pipeline.py (plan: Rev 5 Stage 1 Checks)."""
 
 from __future__ import annotations
 
 import dataclasses
 import io
+import time
 
 import numpy as np
 import pytest
 from PIL import Image
 
 from shutterbox.pipeline import (
+    CONTRAST_SLOPE_MAX,
     DEFAULT_EDITS,
     EV_MAX,
     EV_MIN,
@@ -17,17 +19,23 @@ from shutterbox.pipeline import (
     K_MAX,
     K_MIN,
     K_STEP,
+    SHADOWS_MASK_EXP,
     TINT_MAX,
     TINT_MIN,
     TINT_STEP,
+    TONE_LUT_SIZE,
     Edits,
     blackbody_rgb,
+    contrast_lut,
+    deviation_from_neutral,
+    gains_from_mean,
+    invert_gains,
     linear_to_srgb,
     linearise,
     load_jpeg,
-    neutralize,
     render,
     render_linear,
+    shadows_gain_lut,
     srgb_to_linear,
     wb_gains,
 )
@@ -35,51 +43,6 @@ from shutterbox.pipeline import (
 # ---------------------------------------------------------------- helpers
 
 LUMA = np.array([0.2126, 0.7152, 0.0722])
-
-# Independent re-implementation of the WB model for the brute-force argmin
-# check. Deliberately duplicated code: independence is the point.
-_M = np.array(
-    [
-        [3.2404542, -1.5371385, -0.4985314],
-        [-0.9692660, 1.8760108, 0.0415560],
-        [0.0556434, -0.2040259, 1.0572252],
-    ]
-)
-
-
-def _bb(T: float) -> np.ndarray:
-    if T <= 4000.0:
-        x = -0.2661239e9 / T**3 - 0.2343589e6 / T**2 + 0.8776956e3 / T + 0.179910
-    else:
-        x = -3.0258469e9 / T**3 + 2.1070379e6 / T**2 + 0.2226347e3 / T + 0.240390
-    if T <= 2222.0:
-        y = -1.1063814 * x**3 - 1.34811020 * x**2 + 2.18555832 * x - 0.20219683
-    elif T <= 4000.0:
-        y = -0.9549476 * x**3 - 1.37418593 * x**2 + 2.09137015 * x - 0.16748867
-    else:
-        y = 3.0817580 * x**3 - 5.8733867 * x**2 + 3.75112997 * x - 0.37001483
-    rgb = _M @ np.array([x / y, 1.0, (1.0 - x - y) / y])
-    rgb = np.clip(rgb, 0.0, None)
-    return np.maximum(rgb / rgb.max(), 1e-6)
-
-
-def _gain(T: int, tint: int) -> np.ndarray:
-    g = _bb(5600) / _bb(T) * np.array([1.0, 1.0 - 0.002 * tint, 1.0])
-    return g / float(LUMA @ g)
-
-
-def _brute_argmin(patch):
-    req = 1.0 / np.asarray(patch, dtype=np.float64)
-    req = req / float(LUMA @ req)
-    log_req = np.log(req)
-    best_err, best = np.inf, None
-    for T in range(2000, 10001, 200):
-        for t in range(-150, 151, 10):
-            g = _gain(T, t)
-            err = float(np.sum((np.log(g) - log_req) ** 2))
-            if err < best_err:
-                best_err, best = err, (T, t)
-    return best
 
 
 def _gradient() -> np.ndarray:
@@ -101,6 +64,12 @@ def test_identity_default_edits():
     diff = out.astype(np.int32) - img.astype(np.int32)
     assert np.max(np.abs(diff)) <= 1  # <= 1 LSB per channel
     assert abs(float(diff.mean())) < 0.01  # no systematic bias
+
+
+def test_default_is_on_grid_default_k():
+    assert K_DEFAULT == 5500
+    assert (K_DEFAULT - K_MIN) % K_STEP == 0  # 5500 reachable on the new grid
+    assert wb_gains(K_DEFAULT, 0) == pytest.approx(np.ones(3), abs=1e-12)
 
 
 # ---------------------------------------------------------------- exposure
@@ -126,21 +95,56 @@ def test_exposure_quantises_to_third_grid():
     assert Edits(exposure_ev=-99).exposure_ev == EV_MIN
 
 
-def test_k_and_tint_ranges_and_steps():
-    assert Edits(temperature_k=100).temperature_k == K_MIN
-    assert Edits(temperature_k=99999).temperature_k == K_MAX
-    assert Edits(temperature_k=5501).temperature_k == 5600
-    assert Edits(temperature_k=5500).temperature_k == 5600  # off-grid snaps
-    assert Edits(tint=15).tint == 20
-    assert Edits(tint=999).tint == TINT_MAX
-    assert Edits(tint=-999).tint == TINT_MIN
-    assert Edits().with_temperature_steps(1).temperature_k == K_DEFAULT + K_STEP
-    assert Edits().with_tint_steps(-2).tint == -2 * TINT_STEP
+# ---------------------------------------------------------------- grid
+
+
+def test_grid_snaps_and_clamps_at_1750_100000():
+    assert K_MIN == 1750 and K_MAX == 100000 and K_STEP == 250
+    # off-grid K rounds to the 250 K anchor grid via snap-then-step
+    e = Edits(wb_gain=tuple(wb_gains(1800, 0))).with_temperature_steps(0)
+    assert e.temperature_k == K_MIN  # 1800 is nearer 1750 than 2000
+    # steps walk the grid and clamp at both ends
+    e = DEFAULT_EDITS
+    for _ in range(4):
+        e = e.with_temperature_steps(1)
+    assert e.temperature_k == K_DEFAULT + 4 * K_STEP
+    assert e.with_temperature_steps(0).temperature_k == K_DEFAULT + 4 * K_STEP
+    hi = DEFAULT_EDITS
+    for _ in range(500):
+        hi = hi.with_temperature_steps(1)
+    assert hi.temperature_k == K_MAX
+    assert hi.with_temperature_steps(1).temperature_k == K_MAX  # clamped
+    lo = DEFAULT_EDITS
+    for _ in range(500):
+        lo = lo.with_temperature_steps(-1)
+    assert lo.temperature_k == K_MIN
+    assert lo.with_temperature_steps(-1).temperature_k == K_MIN  # clamped
+
+
+def test_tint_unchanged():
+    assert (TINT_MIN, TINT_MAX, TINT_STEP) == (-150, 150, 10)
+    e = DEFAULT_EDITS
+    for _ in range(20):
+        e = e.with_tint_steps(1)
+    assert e.tint == TINT_MAX
+    e2 = DEFAULT_EDITS
+    for _ in range(20):
+        e2 = e2.with_tint_steps(-1)
+    assert e2.tint == TINT_MIN
+    assert DEFAULT_EDITS.with_tint_steps(-2).tint == -2 * TINT_STEP
 
 
 def test_frozen():
     with pytest.raises(dataclasses.FrozenInstanceError):
         DEFAULT_EDITS.exposure_ev = 1.0  # type: ignore[misc]
+
+
+def test_bad_gains_rejected_at_construction():
+    # regression: review finding 1 - non-positive/non-finite gains raise here
+    # so sidecar.load quarantines them and the readout can never crash
+    for bad in [(1.0, -1.0, 1.0), (0.0, 1.0, 1.0), (1.0, float("nan"), 1.0)]:
+        with pytest.raises(ValueError):
+            Edits(wb_gain=bad)
 
 
 # ---------------------------------------------------------------- sRGB
@@ -153,12 +157,6 @@ def test_srgb_roundtrip():
 
 
 # ---------------------------------------------------------------- WB model
-
-
-def test_wb_gains_at_default():
-    g = wb_gains(K_DEFAULT, 0)
-    assert np.allclose(g, 1.0, atol=1e-6)
-    assert K_DEFAULT == 5600  # on the 200 K grid; 5500 is off-grid (plan Rev 4)
 
 
 def test_wb_direction():
@@ -178,51 +176,141 @@ def test_wb_luminance_and_finiteness():
         assert np.all(blackbody_rgb(k) >= 1e-6)
 
 
-# ---------------------------------------------------------------- solver
+def test_grid_has_no_duplicate_gain_vectors():
+    # plan decision 3: 1750-100000 measured 0 duplicate gain vectors
+    seen = set()
+    for k in range(K_MIN, K_MAX + 1, K_STEP):
+        for t in range(TINT_MIN, TINT_MAX + 1, TINT_STEP):
+            key = tuple(np.round(wb_gains(k, t), 9))
+            assert key not in seen, f"duplicate gain vector at {k},{t}"
+            seen.add(key)
 
 
-@pytest.mark.parametrize("patch", [(1.4, 1.0, 0.7), (1.05, 1.0, 0.95)])
-def test_solver_matches_independent_brute_force(patch):
-    got = neutralize(np.asarray(patch, dtype=np.float64))
-    assert got == _brute_argmin(patch)
-    k, t = got
-    assert K_MIN <= k <= K_MAX and (k - K_MIN) % K_STEP == 0
-    assert TINT_MIN <= t <= TINT_MAX and (t - TINT_MIN) % TINT_STEP == 0
+# ---------------------------------------------------------------- tone LUTs
 
 
-def test_solver_mild_cast_within_one_percent():
-    patch = np.array([1.05, 1.0, 0.95])
-    k, t = neutralize(patch)
-    corrected = patch * _gain(k, t)
-    # "within 1% per channel" relaxed to the grid-quantisation floor:
-    # measured ~1.95% per channel for this cast on the 200 K/10-step grid
-    # (the solver must return a representable grid point); 2.5% is the gate.
-    m = corrected.mean()
-    assert float(np.max(np.abs(corrected / m - 1.0))) <= 0.025
+@pytest.mark.parametrize("strength", [-100, -75, -25, 0, 25, 75, 100])
+def test_contrast_lut_endpoints_and_mid(strength):
+    lut = contrast_lut(strength)
+    assert lut.shape == (TONE_LUT_SIZE,)
+    assert lut[0] == pytest.approx(0.0, abs=1e-6)
+    assert lut[-1] == pytest.approx(1.0, abs=1e-6)
+    mid = lut[TONE_LUT_SIZE // 2]
+    assert mid == pytest.approx(0.5, abs=1e-3)
+    # positive steepens the mid-tone slope, negative flattens it
+    if strength > 0:
+        slope = lut[TONE_LUT_SIZE // 2 + 1] - lut[TONE_LUT_SIZE // 2]
+        assert slope > (contrast_lut(0)[TONE_LUT_SIZE // 2 + 1]
+                        - contrast_lut(0)[TONE_LUT_SIZE // 2])
+    if strength < 0:
+        slope = lut[TONE_LUT_SIZE // 2 + 1] - lut[TONE_LUT_SIZE // 2]
+        assert slope < (contrast_lut(0)[TONE_LUT_SIZE // 2 + 1]
+                        - contrast_lut(0)[TONE_LUT_SIZE // 2])
+    assert abs(CONTRAST_SLOPE_MAX) == 0.5  # constant pinned by the plan
 
 
-def test_solver_strong_cast_reduces_deviation_80pct():
-    patch = np.array([1.4, 1.0, 0.7])
-    m = patch.mean()
-    dev_before = float(np.max(np.abs(patch / m - 1.0)))
-    k, t = neutralize(patch)
-    corrected = patch * _gain(k, t)
-    cm = corrected.mean()
-    dev_after = float(np.max(np.abs(corrected / cm - 1.0)))
-    assert dev_after <= 0.2 * dev_before
+def test_contrast_zero_is_identity():
+    lut = contrast_lut(0)
+    x = np.linspace(0.0, 1.0, TONE_LUT_SIZE)
+    assert np.allclose(lut, x, atol=1e-6)
 
 
-def test_solver_near_neutral_returns_none():
-    assert neutralize(np.array([1.0, 1.0, 1.0])) is None
-    assert neutralize(np.array([1.005, 1.0, 0.998])) is None
-    assert neutralize(np.array([1.05, 1.0, 0.95])) is not None
+def test_shadows_zero_is_identity():
+    assert np.allclose(shadows_gain_lut(0), 1.0, atol=1e-7)
+    assert SHADOWS_MASK_EXP == 2
 
 
-def test_solver_rejects_bad_input():
+def test_pure_black_and_white_survive_every_contrast_strength():
+    for strength in range(-100, 101, 25):
+        lin = linearise(
+            np.array([[[0, 0, 0]], [[255, 255, 255]]], dtype=np.uint8)
+        )
+        out = render(lin, Edits(contrast=strength))
+        assert out[0, 0].tolist() == [0, 0, 0]
+        assert out[1, 0].tolist() == [255, 255, 255]
+    # and the shadows stage leaves pure black/white untouched too
+    for strength in range(-100, 101, 25):
+        lin = linearise(np.array([[[0, 0, 0]], [[255, 255, 255]]], dtype=np.uint8))
+        out = render(lin, Edits(shadows=strength))
+        assert out[0, 0].tolist() == [0, 0, 0]
+        assert out[1, 0].tolist() == [255, 255, 255]
+
+
+def test_shadows_lift_and_deepen_direction():
+    lin = linearise(np.full((1, 1, 3), 64, dtype=np.uint8))  # dark grey
+    base = render(lin, Edits())[0, 0].astype(np.int32)
+    lifted = render(lin, Edits(shadows=100))[0, 0].astype(np.int32)
+    deepened = render(lin, Edits(shadows=-100))[0, 0].astype(np.int32)
+    assert lifted[0] > base[0]
+    assert deepened[0] < base[0]
+
+
+# ---------------------------------------------------------------- inversion
+
+
+def test_invert_of_on_grid_gains_returns_original_pair():
+    for k, t in [(1750, 0), (5500, 0), (4500, 40), (100000, -150), (30000, 150)]:
+        assert invert_gains(tuple(wb_gains(k, t))) == (k, t)
+
+
+def test_invert_off_manifold_leaves_input_unchanged_and_within_one_step():
+    k0, t0 = 6000, 40
+    rng = np.random.default_rng(7)
+    for _ in range(20):
+        g0 = wb_gains(k0, t0)
+        # off-manifold but small: a tint step moves green by 2%, so 0.5%
+        # noise cannot push the nearest grid point past one step.
+        perturbed = g0 * (1.0 + rng.normal(0.0, 0.005, size=3))
+        before = perturbed.copy()
+        k, t = invert_gains(perturbed)
+        assert np.array_equal(perturbed, before)  # input untouched (decision 2)
+        assert abs(k - k0) <= K_STEP
+        assert abs(t - t0) <= TINT_STEP
+
+
+def test_invert_cost_under_5ms_on_full_grid():
+    _ = invert_gains(tuple(wb_gains(5500, 0)))  # warm the grid cache
+    g = tuple(wb_gains(20000, -30))
+    n = 200
+    start = time.perf_counter()
+    for _ in range(n):
+        invert_gains(g)
+    elapsed = time.perf_counter() - start
+    # note: lru_cache would mask the cost, so measure uncached calls
+    per_call = elapsed / n
+    assert per_call < 5e-3, f"inversion took {per_call * 1e3:.2f} ms per call"
+
+
+def test_invert_uncached_path_is_fast():
+    # bypass the memo cache to measure the raw vectorised pass
+    g = np.asarray(wb_gains(20000, -30), dtype=np.float64)
+    log_g = np.log(g)
+    from shutterbox.pipeline import _grid_log_gains
+
+    log_gains, ks, ts = _grid_log_gains()
+    assert log_gains.shape == (394 * 31, 3)
+    start = time.perf_counter()
+    for _ in range(200):
+        err = np.sum((log_gains - log_g) ** 2, axis=1)
+        i = int(np.argmin(err))
+    per_call = (time.perf_counter() - start) / 200
+    assert per_call < 5e-3, f"raw pass took {per_call * 1e3:.2f} ms"
+    assert (int(ks[i]), int(ts[i])) == invert_gains(tuple(g))
+
+
+def test_gains_from_mean_and_deviation():
+    mean = np.array([1.4, 1.0, 0.7])
+    g = gains_from_mean(mean)
+    assert np.all(g > 0)
+    assert abs(float(LUMA @ g) - 1.0) < 1e-12
+    corrected = mean * g
+    assert np.allclose(corrected / corrected.max(), [1, 1, 1], atol=1e-9)
     with pytest.raises(ValueError):
-        neutralize(np.array([0.0, 1.0, 1.0]))
+        gains_from_mean(np.array([0.0, 1.0, 1.0]))
     with pytest.raises(ValueError):
-        neutralize(np.array([1.0, np.nan, 1.0]))
+        gains_from_mean(np.array([1.0, np.nan, 1.0]))
+    assert deviation_from_neutral(np.array([1.0, 1.0, 1.0])) == 0.0
+    assert deviation_from_neutral(np.array([1.05, 1.0, 0.95])) > 0.0
 
 
 # ---------------------------------------------------------------- loading

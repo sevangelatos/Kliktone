@@ -223,8 +223,8 @@ def test_ev_button_updates_sidecar_readout_and_undo(qapp, tmp_path):
     edits_disk, _ = load_sidecar(tmp_path / "a.jpg")
     assert edits_disk.exposure_ev == pytest.approx(1.0 / 3.0)
     raw = json.loads((tmp_path / "a.json").read_text())
-    assert raw["version"] == 1
-    assert raw["edits"]["exposure_ev"] == pytest.approx(1.0 / 3.0)
+    assert raw["version"] == 2
+    assert raw["exposure_ev"] == pytest.approx(1.0 / 3.0)
     assert win._lbl_ev.text() == "+0.33 EV"
 
     win._act_undo.trigger()
