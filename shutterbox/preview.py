@@ -192,6 +192,7 @@ class Preview(QGraphicsView):
         self._lin_full: np.ndarray | None = None
         self._lin_proxy: np.ndarray | None = None
         self._compare_pixmap: QPixmap | None = None
+        self._comparing = False  # hold-to-compare is showing the default edits
         self._full_pixmap: QPixmap | None = None
         self._full_inflight: tuple[int, int] | None = None
         self._full_rendered: tuple[int, int] | None = None
@@ -214,6 +215,7 @@ class Preview(QGraphicsView):
         self._lin_full = None
         self._lin_proxy = None
         self._compare_pixmap = None
+        self._comparing = False
         self._full_pixmap = None
         self._full_inflight = None
         self._full_rendered = None
@@ -306,7 +308,13 @@ class Preview(QGraphicsView):
 
     def _render_proxy(self) -> None:
         assert self._lin_proxy is not None
-        pm = _pixmap_from_uint8(render(self._lin_proxy, self._edits))
+        # while comparing, the proxy item must keep showing the default-edits
+        # render: an async redraw (the sharpening-proxy swap) must not clobber
+        # the compare view mid-hold
+        edits = DEFAULT_EDITS if self._comparing else self._edits
+        pm = _pixmap_from_uint8(render(self._lin_proxy, edits))
+        if self._comparing:
+            self._compare_pixmap = pm
         ph, pw = pm.height(), pm.width()
         rect = self._scene.sceneRect()
         # stretch the proxy to source dims so scene coords == source coords
@@ -323,6 +331,8 @@ class Preview(QGraphicsView):
         self._item_proxy.show()
 
     def _show_full(self, pm: QPixmap) -> None:
+        if self._comparing:
+            return  # deferred: release restores the full view if still current
         # Geometry is pixmap-independent (scene rect fixed, both items
         # stretched to it), so swapping the pixmap keeps the view centred.
         self._item_proxy.hide()
@@ -475,13 +485,23 @@ class Preview(QGraphicsView):
                 self._compare_pixmap = _pixmap_from_uint8(
                     render(self._lin_proxy, DEFAULT_EDITS)
                 )
+            self._comparing = True
             self._item_proxy.setPixmap(self._compare_pixmap)
             self._show_proxy()
             return True
         if self._compare_pixmap is None:
             return False
         self._compare_pixmap = None
-        self._render_proxy()
+        self._comparing = False
+        if self._full_pixmap is not None and self._full_rendered == (
+            self._gen,
+            self._edits_gen,
+        ):
+            # a full-res render landed during the hold (or was already warm):
+            # restore the sharper view instead of dropping back to the proxy
+            self._show_full(self._full_pixmap)
+        else:
+            self._render_proxy()
         return True
 
     # -- picker ------------------------------------------------------------------
@@ -506,6 +526,8 @@ class Preview(QGraphicsView):
         self._debounce.stop()
         self._lin_full = None
         self._lin_proxy = None
+        self._compare_pixmap = None
+        self._comparing = False
         self._full_pixmap = None
         self._full_inflight = None
         self._full_rendered = None

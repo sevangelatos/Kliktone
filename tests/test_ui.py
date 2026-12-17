@@ -784,6 +784,37 @@ def test_space_hold_is_exactly_two_events(qapp, tmp_path):
     assert prev._item_proxy.pixmap().toImage() == edited
 
 
+def test_compare_survives_async_redisplay(qapp, tmp_path):
+    # regression: async completions (the sharpening-proxy swap, the full-res
+    # render landing) used to overwrite the compare pixmap mid-hold, so the
+    # view reverted to the edited image ~0.5 s after the press
+    win = _window3(qapp, tmp_path)
+    prev = win._preview
+    _wait(lambda: prev._lin_proxy is not None and prev._lin_full is not None)
+    win._step_contrast(5)  # edited view must differ from the compare view
+    QApplication.processEvents()
+    QApplication.sendEvent(
+        win, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    )
+    assert win._compare_active
+    cmp_img = prev._compare_pixmap.toImage()
+    # sharpening-swap path: a proxy redraw mid-hold keeps the compare view
+    prev._render_proxy()
+    assert prev._item_proxy.pixmap().toImage() == cmp_img
+    # full-res landing path: deferred until the release
+    arr = np.full(
+        (prev._lin_full.shape[0], prev._lin_full.shape[1], 3), 128, np.uint8
+    )
+    prev._on_full(prev._gen, prev._edits_gen, arr)
+    assert not prev._item_full.isVisible()
+    assert prev._item_proxy.pixmap().toImage() == cmp_img
+    QApplication.sendEvent(
+        win, QKeyEvent(QEvent.KeyRelease, Qt.Key_Space, Qt.NoModifier)
+    )
+    assert not win._compare_active
+    assert prev._item_full.isVisible()  # deferred full view restored on release
+
+
 def test_compare_resets_on_deactivate_and_modal(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     _wait(lambda: win._preview._lin_proxy is not None)
