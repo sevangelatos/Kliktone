@@ -34,6 +34,8 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QProgressBar,
+    QPushButton,
     QSizePolicy,
     QToolBar,
     QVBoxLayout,
@@ -463,6 +465,17 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self._lbl_info)
         sb.addPermanentWidget(self._lbl_num)
         sb.addPermanentWidget(self._swatch)
+        # Export progress lives in permanent widgets so showMessage text
+        # cannot stomp it (plan D8); both are hidden while idle.
+        self._export_bar = QProgressBar()
+        self._export_bar.setFormat("Exporting %v/%m")
+        self._export_bar.setFixedWidth(200)
+        self._export_cancel = QPushButton("Cancel")
+        self._export_cancel.clicked.connect(self._cancel_exports)
+        self._export_bar.hide()
+        self._export_cancel.hide()
+        sb.addPermanentWidget(self._export_bar)
+        sb.addPermanentWidget(self._export_cancel)
 
         self._list.itemSelectionChanged.connect(self._selection_changed)
         self._list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -1133,6 +1146,11 @@ class MainWindow(QMainWindow):
         self._export_running = True
         self._act_export.setEnabled(False)
         self._act_export_sel.setEnabled(False)
+        self._export_bar.setMaximum(len(targets))
+        self._export_bar.setValue(0)
+        self._export_bar.setVisible(True)
+        self._export_cancel.setEnabled(True)
+        self._export_cancel.setVisible(True)
         self._export_batch_signals = _ExportBatchSignals()
         self._export_batch_signals.file_done.connect(self._on_export_file_done)
         self._export_batch_signals.file_failed.connect(self._on_export_file_failed)
@@ -1184,21 +1202,35 @@ class MainWindow(QMainWindow):
             self._dispatch_exports()
             return
         results = agg["results"]
+        cancelled = [
+            r[1] for r in results if r[0] == "fail" and r[1][1] == "cancelled"
+        ]
         self._on_batch_finished(
             {
                 "ok": [r[1] for r in results if r[0] == "ok"],
-                "failures": [r[1] for r in results if r[0] == "fail"],
+                "failures": [
+                    r[1] for r in results if r[0] == "fail" and r[1][1] != "cancelled"
+                ],
+                "cancelled": cancelled,
             }
         )
 
     def _on_export_progress(self, done: int, total: int) -> None:
         self._export_progress = (done, total)
         self._export_progress_history.append((done, total))
-        self.statusBar().showMessage(f"Exporting {done}/{total}", 5000)
+        self._export_bar.setValue(done)
+
+    def _cancel_exports(self) -> None:
+        """Plan D7: queued files abort at start; in-flight files finish."""
+        if self._export_batch_signals is not None:
+            self._export_batch_signals.cancelled = True
+        self._export_cancel.setEnabled(False)
 
     def _on_batch_finished(self, report: dict) -> None:
         self._export_running = False
         self._export_batch_signals = None
+        self._export_bar.hide()
+        self._export_cancel.hide()
         self._refresh_edit_ui()
         self._export_summary(report)
         ok = report["ok"]
@@ -1212,18 +1244,17 @@ class MainWindow(QMainWindow):
 
     def _export_summary(self, report: dict) -> None:
         ok, failures = report["ok"], report["failures"]
-        total = len(ok) + len(failures)
+        cancelled = report.get("cancelled", [])
+        total = len(ok) + len(failures) + len(cancelled)
+        lines = [f"Exported {len(ok)} of {total} images."]
+        if cancelled:
+            lines.append(f"{len(cancelled)} cancelled.")
         if failures:
             name, err = failures[0]
-            QMessageBox.information(
-                self,
-                "Export summary",
-                f"Exported {len(ok)} of {total} images.\nFirst error: {name}: {err}",
-            )
-        else:
-            QMessageBox.information(
-                self, "Export summary", f"Exported {len(ok)} images."
-            )
+            lines.append(f"First error: {name}: {err}")
+        QMessageBox.information(
+            self, "Export summary", "\n".join(lines)
+        )
 
     # -- UI state -------------------------------------------------------------------------------
     def _refresh_edit_ui(self) -> None:

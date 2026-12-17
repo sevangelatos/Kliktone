@@ -22,7 +22,7 @@ import pytest
 from PIL import Image
 from PySide6.QtCore import QPoint, QPointF, Qt, QSettings, QSize, QEvent
 from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette, QKeyEvent
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 from shutterbox.icons import available_icons, icon, refresh as icons_refresh
 from shutterbox.imagelist import SORT_BY_FILENAME_KEY, sort_by_filename_enabled, ImageList
@@ -511,6 +511,58 @@ def test_click_neutral_label_is_no_op(qapp, tmp_path):
     _click_label(win, win._lbl_sat)
     assert len(stack._items) == depth, "no undo entry for a neutral row"
     assert not sidecar_path(win._path).exists(), "no sidecar write for a no-op"
+
+
+def _export_opts(dst):
+    return {
+        "fmt": "JPEG",
+        "quality": 90,
+        "downscale": False,
+        "cap": None,
+        "dst_dir": dst,
+    }
+
+
+def test_export_progress_widgets_track_and_cancel(qapp, tmp_path, monkeypatch):
+    win = _window3(qapp, tmp_path)
+    summaries = []
+    monkeypatch.setattr(
+        QMessageBox, "information", staticmethod(lambda *a, **k: summaries.append(a[2]))
+    )
+    targets = [str(tmp_path / n) for n in ("a.jpg", "b.jpg", "c.jpg")]
+    win._export_pool.setMaxThreadCount(1)
+    assert not win._export_bar.isVisible()
+    assert not win._export_cancel.isVisible()
+    win._start_export_batch(targets, _export_opts(tmp_path / "dst"))
+    assert win._export_bar.isVisible()
+    assert win._export_cancel.isVisible()
+    assert (win._export_bar.maximum(), win._export_bar.value()) == (3, 0)
+    # the progress widgets are not the message area: showMessage cannot stomp
+    before = win._export_bar.value()
+    win.statusBar().showMessage("unrelated", 5000)
+    assert win._export_bar.value() == before
+    assert win._export_bar.text() == f"Exporting {before}/3"
+    win._export_cancel.click()
+    assert not win._export_cancel.isEnabled()
+    assert _wait(lambda: not win._export_running, 30000)
+    assert summaries and "cancelled" in summaries[0]
+    assert not win._export_bar.isVisible()
+    assert not win._export_cancel.isVisible()
+
+
+def test_cancel_with_empty_queue_finishes_and_hides(qapp, tmp_path, monkeypatch):
+    win = _window3(qapp, tmp_path)
+    monkeypatch.setattr(
+        QMessageBox, "information", staticmethod(lambda *a, **k: None)
+    )
+    win._export_pool.setMaxThreadCount(1)
+    win._start_export_batch([str(tmp_path / "a.jpg")], _export_opts(tmp_path / "dst"))
+    agg = win._export_agg
+    assert (agg["next"], agg["total"]) == (1, 1), "nothing queued, one in flight"
+    win._export_cancel.click()
+    assert _wait(lambda: not win._export_running, 30000)
+    assert not win._export_bar.isVisible()
+    assert not win._export_cancel.isVisible()
 
 
 def test_sort_setting_parses_ini_strings(qapp):

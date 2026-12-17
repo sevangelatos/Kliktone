@@ -58,10 +58,11 @@ with the toolbar, so every path below has exactly one implementation.
    folder refreshes the list and keeps the current image.
    Export-selected runs on a dedicated thread pool (max 8 concurrent
    files): pre-checks (exiftool present, destination writable) abort before
-   the first write, the status bar shows `Exporting n/N` in list selection
-   order, per-file failures are collected and a summary dialog lists the
-   count and the first error; export actions stay disabled for the whole
-   job.
+   the first write, the status bar shows an `Exporting n/N` progress bar
+   with a Cancel button for the whole job; Cancel aborts queued files
+   between files (in-flight files finish), and the summary dialog lists the
+   count, the cancellations and the first error; export actions stay
+   disabled for the whole job.
 3. **Edit menu** — Undo / Redo; then Reset edits (`Ctrl+Shift+R`), Copy
    edits (`Ctrl+C`), Paste edits (`Ctrl+V`), Apply edits to selected…
    (`Ctrl+Shift+V`); then Rotate left / Rotate right (`Ctrl+Left` /
