@@ -788,6 +788,10 @@ def test_rotate_reloads_preview_and_refreshes_thumb(qapp, tmp_path):
     thumb0 = win._list._cache.get(str(p))
     assert thumb0 is None or thumb0.height() > thumb0.width()
     assert rot_mod.current_orientation(p) == 6
+    # waitForDone alone can return True before the refill timer re-enqueues
+    # the dropped thumb: it blocks the very loop that fires the timer. Wait
+    # on the post-condition instead (processEvents drives the pump).
+    assert _wait(lambda: str(p) in win._list._cache, 30.0)
     assert win._list.wait_for_thumbs(30000)
     assert _wait(
         lambda: win._preview.linear_full() is not None
