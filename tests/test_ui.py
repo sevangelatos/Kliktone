@@ -25,7 +25,15 @@ from PySide6.QtWidgets import QApplication, QMenu
 from shutterbox.icons import available_icons, icon, refresh as icons_refresh
 from shutterbox.imagelist import SORT_BY_FILENAME_KEY, sort_by_filename_enabled, ImageList
 from shutterbox.mainwindow import MainWindow
-from shutterbox.pipeline import DEFAULT_EDITS, Edits, linearise, load_jpeg, render
+from shutterbox.pipeline import (
+    CONTRAST_STEP,
+    DEFAULT_EDITS,
+    Edits,
+    SHADOWS_STEP,
+    linearise,
+    load_jpeg,
+    render,
+)
 from shutterbox.preview import ZOOM_MAX, ZOOM_MIN, Preview
 from shutterbox.sidecar import load as load_sidecar
 from shutterbox.sidecar import save as save_sidecar
@@ -636,7 +644,8 @@ def test_readout_labels_signed_and_fixed_width(qapp, tmp_path):
     def set_strength(which, value):
         cur = win._edits.contrast if which == "c" else win._edits.shadows
         step = win._step_contrast if which == "c" else win._step_shadows
-        step((value - cur) // 10)
+        inc = CONTRAST_STEP if which == "c" else SHADOWS_STEP
+        step((value - cur) // inc)
 
     # signed format: bare 0 at identity, sign only when non-zero
     assert win._lbl_c.text() == "0"

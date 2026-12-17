@@ -190,7 +190,7 @@ def test_contrast_lut_endpoints_and_mid(strength):
         slope = lut[TONE_LUT_SIZE // 2 + 1] - lut[TONE_LUT_SIZE // 2]
         assert slope < (contrast_lut(0)[TONE_LUT_SIZE // 2 + 1]
                         - contrast_lut(0)[TONE_LUT_SIZE // 2])
-    assert abs(CONTRAST_SLOPE_MAX) == 0.5  # constant pinned by the plan
+    assert abs(CONTRAST_SLOPE_MAX) == 3.0  # constant pinned by the plan
 
 
 def test_pure_black_and_white_survive_every_contrast_strength():

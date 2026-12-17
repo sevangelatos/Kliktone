@@ -39,11 +39,11 @@ TINT_MIN, TINT_MAX, TINT_STEP = -150, 150, 10
 TINT_GREEN_SCALE = 0.002
 
 # Tone-curve shape constants (plan: decision 22, named and tunable).
-CONTRAST_SLOPE_MAX = 0.5  # slope parameter s on the S-curve, at strength 100
+CONTRAST_SLOPE_MAX = 3.0  # slope parameter s on the S-curve, at strength 100
 SHADOWS_MASK_EXP = 2  # darks mask weight = (1 - lum)^p
 SHADOWS_GAIN_MAX = 1.0  # max relative lift at pure darks, at strength 100
 TONE_LUT_SIZE = 4096
-CONTRAST_STEP = 10  # slider/keyboard step per press
+CONTRAST_STEP = 5  # slider/keyboard step per press
 SHADOWS_STEP = 10
 SATURATION_STEP = 10
 
@@ -349,8 +349,10 @@ def contrast_lut(strength: int) -> np.ndarray:
     """S-curve LUT: anchors (0,0), (0.5,0.5), (1,1) at every strength.
 
     f(x) = (1-s)*x + s*smoothstep(x) with s = CONTRAST_SLOPE_MAX*strength/100
-    in [-0.5, 0.5]; positive steepens the mid-tone slope, negative flattens
-    it, 0 is the identity. smoothstep keeps both endpoints exact.
+    in [-3, 3]; positive steepens the mid-tone slope, negative flattens it,
+    0 is the identity. smoothstep keeps both endpoints exact. The blend stays
+    monotone only while |s| <= 1; above that the outer tones fold below 0 /
+    above 1 (positive) or the mid tones fold back on themselves (negative).
     """
     s = CONTRAST_SLOPE_MAX * strength / 100.0
     x = np.linspace(0.0, 1.0, TONE_LUT_SIZE, dtype=np.float64)
