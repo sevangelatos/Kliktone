@@ -92,7 +92,7 @@ with the toolbar, so every path below has exactly one implementation.
    kept-pixel count on the status bar. A frame with no surviving pixels
    reports and changes nothing. **Highlight protection** (`Ctrl+W`, toolbar
    button and Adjust menu item, checkable, per image) reshapes only the
-   highlights of an exposure: below the knee (0.75 in linear light) the
+   highlights of an exposure: below the knee (0.9 in linear light) the
    multiply is unchanged, above it a +EV compresses the slope instead of
    flat-clipping and a −EV decompresses the highlights, with both curve
    endpoints pinned at black and white. It is an edit like any other:

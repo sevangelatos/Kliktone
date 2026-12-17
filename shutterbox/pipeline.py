@@ -206,7 +206,7 @@ class Edits:
 
 
 DEFAULT_EDITS = Edits()
-PROTECT_KNEE = 0.75  # plan A1: the highlight knee in linear light
+PROTECT_KNEE = 0.9  # plan A1: the highlight knee in linear light
 
 
 def protect_curve(lin: np.ndarray, g: np.ndarray, knee: float) -> np.ndarray:
