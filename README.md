@@ -83,7 +83,8 @@ with the toolbar, so every path below has exactly one implementation.
      freedesktop trash (`~/.local/share/Trash`); HEIC siblings are never
      touched.
 4. **Adjust menu** — exposure ±⅓ EV, temperature ±200 K steps on the 250 K
-   grid, tint ±10, contrast ±10, shadows ±10, and **Auto white balance**
+   grid, tint ±10, contrast ±10, shadows ±10, saturation ±10, and
+   **Auto white balance**
    (`A`): analyses the default-edits proxy frame (saturation-filtered,
    most-neutral subset), stores the gains as one undo step, and reports the
    kept-pixel count on the status bar. A frame with no surviving pixels
@@ -95,8 +96,9 @@ with the toolbar, so every path below has exactly one implementation.
 
 Toolbar, left to right: collapse list, open folder, export, export
 selected, undo, redo, reset, picker, exposure cluster, temperature
-cluster, tint cluster, contrast cluster, shadows cluster, rotate left,
-rotate right; zoom cluster at the right end. The five adjustment
+cluster, tint cluster, contrast cluster, shadows cluster, saturation
+cluster, rotate left,
+rotate right; zoom cluster at the right end. The six adjustment
 clusters carry signed numeric readouts in fixed-width boxes, so the
 toolbar never reflows as values change. Delete lives in the Edit menu
 and on the Del key, not on the toolbar.
@@ -142,6 +144,7 @@ the line.
 | `[` / `]` | tint − / + 10 |
 | `;` / `'` | contrast − / + 10 |
 | `Alt+Up` / `Alt+Down` | shadows − / + 10 |
+| `s` / `Shift+S` | saturation − / + 10 |
 | `Left` / `Right` | previous / next image |
 | `Ctrl+-` / `Ctrl+0` / `Ctrl+1` / `Ctrl+=` | zoom out / fit / 1:1 / zoom in |
 | `Ctrl+Shift+S` | sort by filename |
@@ -162,7 +165,8 @@ the line.
   "exposure_ev": 0.0,
   "wb_gain": [1.0, 1.0, 1.0],
   "contrast": 0,
-  "shadows": 0
+  "shadows": 0,
+  "saturation": 0
 }
 ```
 
@@ -228,8 +232,8 @@ the classic tag 4198 uses the scene enum below.
 | `SHADOWS_MASK_EXP` | 2 | darks mask exponent |
 | `SHADOWS_GAIN_MAX` | 1.0 | max lift at pure darks, strength 100 |
 | `TONE_LUT_SIZE` | 4096 | tone-curve LUT resolution |
-| `CONTRAST_STEP, SHADOWS_STEP` | 10 | slider / key step |
-| `STRENGTH_MIN, STRENGTH_MAX` | −100, 100 | contrast / shadows range |
+| `CONTRAST_STEP, SHADOWS_STEP, SATURATION_STEP` | 10 | slider / key step |
+| `STRENGTH_MIN, STRENGTH_MAX` | −100, 100 | contrast / shadows / saturation range |
 | `PROXY_MAX` | 1600 px | proxy long edge (plan ceiling 2048) |
 | `ZOOM_MIN, ZOOM_MAX` | 0.01, 4.0 | zoom range |
 | `DEBOUNCE_MS` | 250 ms | full-res render debounce |
@@ -242,8 +246,10 @@ the classic tag 4198 uses the scene enum below.
 ## Icons
 
 Toolbar glyphs are vendored from **Tabler Icons** (outline style, MIT
-license): 22 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
-`contrast-minus`, `shadows-plus`, `shadows-minus`) are hand-drawn for this
+license): 24 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
+`contrast-minus`, `shadows-plus`, `shadows-minus`) and the two saturation
+rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour) are
+hand-drawn for this
 project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
 list.
 

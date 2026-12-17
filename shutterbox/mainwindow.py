@@ -285,12 +285,14 @@ class MainWindow(QMainWindow):
         self._lbl_tint = QLabel(_fmt_tint(0))
         self._lbl_c = QLabel(_fmt_strength(0))
         self._lbl_s = QLabel(_fmt_strength(0))
+        self._lbl_sat = QLabel(_fmt_strength(0))
         # reserve each label's widest string so the toolbar never jitters
         self._fit_label(self._lbl_ev, f"{EV_MAX:+.2f} EV")
         self._fit_label(self._lbl_k, "+9999 K")  # sign + 4 digits; extremes widen
         self._fit_label(self._lbl_tint, f"{TINT_MAX:+d}")
         self._fit_label(self._lbl_c, f"{STRENGTH_MAX:+d}")
         self._fit_label(self._lbl_s, f"{STRENGTH_MAX:+d}")
+        self._fit_label(self._lbl_sat, f"{STRENGTH_MAX:+d}")
         self._act_ev_minus = self._action(
             "minus", "Exposure −⅓ EV (-)", lambda: self._step_exposure(-1)
         )
@@ -339,6 +341,16 @@ class MainWindow(QMainWindow):
         self._act_s_plus.setShortcut("Alt+Down")
         self._add_readout(self._act_c_minus, self._lbl_c, self._act_c_plus)
         self._add_readout(self._act_s_minus, self._lbl_s, self._act_s_plus)
+
+        self._act_sat_minus = self._action(
+            "saturation-minus", "Saturation −10 (s)", lambda: self._step_saturation(-1)
+        )
+        self._act_sat_minus.setShortcut("s")
+        self._act_sat_plus = self._action(
+            "saturation-plus", "Saturation +10 (Shift+S)", lambda: self._step_saturation(1)
+        )
+        self._act_sat_plus.setShortcut("Shift+S")
+        self._add_readout(self._act_sat_minus, self._lbl_sat, self._act_sat_plus)
 
         self._act_auto_wb = self._action(
             "temperature", "Auto white balance (A)", self._apply_auto_wb
@@ -433,6 +445,8 @@ class MainWindow(QMainWindow):
                 self._act_c_plus,
                 self._act_s_minus,
                 self._act_s_plus,
+                self._act_sat_minus,
+                self._act_sat_plus,
                 self._act_auto_wb,
             ]
         )
@@ -668,6 +682,9 @@ class MainWindow(QMainWindow):
 
     def _step_shadows(self, n: int) -> None:
         self._commit(self._edits.with_shadows_steps(n))
+
+    def _step_saturation(self, n: int) -> None:
+        self._commit(self._edits.with_saturation_steps(n))
 
     def _nav(self, delta: int) -> None:
         """Left/Right navigation with wrap at both ends (decision 14)."""
@@ -1213,6 +1230,7 @@ class MainWindow(QMainWindow):
         self._lbl_tint.setText(_fmt_tint(self._edits.tint))
         self._lbl_c.setText(_fmt_strength(self._edits.contrast))
         self._lbl_s.setText(_fmt_strength(self._edits.shadows))
+        self._lbl_sat.setText(_fmt_strength(self._edits.saturation))
         for act in (
             self._act_ev_minus,
             self._act_ev_plus,
@@ -1224,6 +1242,8 @@ class MainWindow(QMainWindow):
             self._act_c_plus,
             self._act_s_minus,
             self._act_s_plus,
+            self._act_sat_minus,
+            self._act_sat_plus,
             self._act_picker,
             self._act_copy,
         ):

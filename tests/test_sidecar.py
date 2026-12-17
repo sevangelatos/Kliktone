@@ -37,7 +37,14 @@ def test_atomic_write_leaves_no_tmp_and_payload_is_flat_v2(tmp_path):
     assert names == ["photo.jpg", "photo.json"]
     payload = json.loads((tmp_path / "photo.json").read_text())
     assert payload["version"] == 2 == SIDECAR_VERSION
-    assert set(payload) == {"version", "exposure_ev", "wb_gain", "contrast", "shadows"}
+    assert set(payload) == {
+        "version",
+        "exposure_ev",
+        "wb_gain",
+        "contrast",
+        "shadows",
+        "saturation",
+    }
     assert payload["wb_gain"] == [1.0, 1.0, 1.0]
 
 
@@ -126,3 +133,19 @@ def test_negative_or_nan_gain_quarantined(tmp_path):
     assert edits == Edits()
     assert warn is not None
     assert (tmp_path / "photo.json.corrupt").exists()
+
+def test_saturation_roundtrip_and_legacy_default(tmp_path):
+    jpeg = tmp_path / "photo.jpg"
+    save(jpeg, Edits(saturation=-30))
+    edits, warn = load(jpeg)
+    assert edits.saturation == -30
+    assert warn is None
+    raw = json.loads(sidecar_path(jpeg).read_text())
+    assert raw["saturation"] == -30
+    # a v2 sidecar written before the key existed loads as 0
+    sidecar_path(jpeg).write_text(
+        json.dumps({"version": SIDECAR_VERSION, "contrast": 5})
+    )
+    edits, warn = load(jpeg)
+    assert edits.saturation == 0
+    assert edits.contrast == 5

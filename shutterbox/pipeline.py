@@ -45,6 +45,7 @@ SHADOWS_GAIN_MAX = 1.0  # max relative lift at pure darks, at strength 100
 TONE_LUT_SIZE = 4096
 CONTRAST_STEP = 10  # slider/keyboard step per press
 SHADOWS_STEP = 10
+SATURATION_STEP = 10
 
 STRENGTH_MIN, STRENGTH_MAX = -100, 100
 
@@ -98,6 +99,7 @@ class Edits:
     wb_gain: tuple[float, float, float] = IDENTITY_GAIN
     contrast: int = 0
     shadows: int = 0
+    saturation: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "exposure_ev", _snap_ev(self.exposure_ev))
@@ -116,6 +118,7 @@ class Edits:
             raise ValueError("wb_gain must be three finite positive values")
         object.__setattr__(self, "contrast", _snap_strength(self.contrast))
         object.__setattr__(self, "shadows", _snap_strength(self.shadows))
+        object.__setattr__(self, "saturation", _snap_strength(self.saturation))
 
     def to_dict(self) -> dict:
         return {
@@ -123,6 +126,7 @@ class Edits:
             "wb_gain": [self.wb_gain[0], self.wb_gain[1], self.wb_gain[2]],
             "contrast": self.contrast,
             "shadows": self.shadows,
+            "saturation": self.saturation,
         }
 
     @classmethod
@@ -136,6 +140,7 @@ class Edits:
             wb_gain=(float(gain[0]), float(gain[1]), float(gain[2])),
             contrast=int(d.get("contrast", 0)),
             shadows=int(d.get("shadows", 0)),
+            saturation=int(d.get("saturation", 0)),
         )
 
     # -- display-only WB pair (decision 2) ---------------------------------
@@ -175,6 +180,11 @@ class Edits:
     def with_shadows_steps(self, n: int) -> "Edits":
         return dataclasses.replace(
             self, shadows=_snap_strength(self.shadows + n * SHADOWS_STEP)
+        )
+
+    def with_saturation_steps(self, n: int) -> "Edits":
+        return dataclasses.replace(
+            self, saturation=_snap_strength(self.saturation + n * SATURATION_STEP)
         )
 
     def is_default(self) -> bool:
@@ -321,12 +331,14 @@ def wb_gains(temperature_k: int, tint: int) -> np.ndarray:
 
 def render_linear(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
     """Apply stored WB gains and exposure in linear light; float32 linear."""
+    lin = np.asarray(linear_rgb, dtype=np.float32)
+    if edits.wb_gain == IDENTITY_GAIN and edits.exposure_ev == 0.0:
+        return lin  # identity stage: no multiply (linear input is non-negative)
     g = np.asarray(edits.wb_gain, dtype=np.float32)
     # one broadcast multiply: the per-channel gains and the exposure scalar
     # fold into a single per-channel factor
     gexp = g * np.float32(2.0**edits.exposure_ev)
-    lin = np.asarray(linear_rgb, dtype=np.float32) * gexp
-    return np.clip(lin, 0.0, None).astype(np.float32)
+    return np.clip(lin * gexp, 0.0, None).astype(np.float32)
 
 
 # --------------------------------------------------------------------------
@@ -404,13 +416,31 @@ def _shadows_gain_u16(strength: int) -> np.ndarray:
     return shadows_gain_lut(strength)
 
 
+def _saturate_u8(x_u8: np.ndarray, strength: int) -> np.ndarray:
+    """Saturation strength in sRGB code space after the shadows stage.
+
+    out = luma + s*(rgb - luma) with s = 1 + strength/100: -100 is grayscale,
+    +100 doubles the chroma. Cross-channel, so a per-pixel mix, not a gather;
+    callers skip it at strength 0.
+    """
+    s = 1.0 + strength / 100.0
+    a = x_u8.astype(np.float32)
+    lum = a @ _SRGB_LUMA.astype(np.float32)
+    out = lum[..., None] + s * (a - lum[..., None])
+    return np.clip(np.rint(out), 0.0, 255.0).astype(np.uint8)
+
+
 def render(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
     """Full edit pipeline (decision 5): linearise (caller) -> WB gains +
-    exposure (linear) -> OETF -> contrast LUT -> shadows LUT -> uint8.
+    exposure (linear) -> OETF -> contrast LUT -> shadows LUT -> saturation ->
+    uint8.
 
     Rev 6 decision 3: every stage is a table gather (uint16-indexed OETF +
     contrast composition, uint16-indexed shadows gain); measured ~70 ms at
-    1600 px on the 16 MP probe, down from 165 ms.
+    1600 px on the 16 MP probe, down from 165 ms. Every edit stage short-
+    circuits at identity (gains identity and EV 0, contrast folded into the
+    OETF table, shadows skipped at 0, saturation skipped at 0), so all-default
+    edits pay only the linear->sRGB conversion.
     """
     lin = np.clip(
         np.asarray(render_linear(linear_rgb, edits), dtype=np.float32)
@@ -420,14 +450,18 @@ def render(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
         65535,
     ).astype(np.uint16)
     x_code = _oetf_contrast_u8(edits.contrast)[lin]
-    lum = np.clip(
-        x_code.astype(np.float32) @ _SRGB_LUMA.astype(np.float32), 0.0, 255.0
-    )
-    gain = _shadows_gain_u16(edits.shadows)[
-        np.clip(np.rint(lum * (4096.0 - 1.0) / 255.0), 0, 4095).astype(np.uint16)
-    ]
-    out = np.clip(np.round(x_code * gain[..., None]), 0, 255)
-    return out.astype(np.uint8)
+    out = x_code
+    if edits.shadows:
+        lum = np.clip(
+            x_code.astype(np.float32) @ _SRGB_LUMA.astype(np.float32), 0.0, 255.0
+        )
+        gain = _shadows_gain_u16(edits.shadows)[
+            np.clip(np.rint(lum * (4096.0 - 1.0) / 255.0), 0, 4095).astype(np.uint16)
+        ]
+        out = np.clip(np.round(out * gain[..., None]), 0, 255).astype(np.uint8)
+    if edits.saturation:
+        out = _saturate_u8(out, edits.saturation)
+    return out
 
 
 def linearise(uint8_rgb: np.ndarray) -> np.ndarray:

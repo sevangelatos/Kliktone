@@ -326,3 +326,89 @@ def test_load_jpeg_bakes_orientation(tmp_path):
     p.write_bytes(buf.getvalue())
     arr = load_jpeg(p)
     assert arr.shape == (4, 2, 3)  # transposed: width/height swapped
+
+# ---------------------------------------------------------------- saturation
+
+
+def _linear_ramp(w: int = 64, h: int = 32) -> np.ndarray:
+    x = np.linspace(0.0, 1.0, w, dtype=np.float32)
+    row = np.tile(x, (h, 1))
+    return np.stack([row, (row * 0.5) % 1.0, (row * 0.25) % 1.0], -1).astype(
+        np.float32
+    )
+
+
+def test_identity_render_matches_oetf_reference():
+    # every edit stage short-circuits at identity, so an all-default render
+    # must be bit-identical to the bare linear->sRGB conversion
+    import shutterbox.pipeline as pipeline
+
+    lin = _linear_ramp()
+    code = np.clip(lin * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
+    assert np.array_equal(render(lin, Edits()), pipeline._OETF_U8[code])
+
+
+def test_identity_edits_skip_optional_stages(monkeypatch):
+    import shutterbox.pipeline as pipeline
+
+    calls = {"sat": 0, "shadows": 0}
+    real_sat = pipeline._saturate_u8
+    real_shadows = pipeline._shadows_gain_u16
+
+    def sat(x, strength):
+        calls["sat"] += 1
+        return real_sat(x, strength)
+
+    def shadows(strength):
+        calls["shadows"] += 1
+        return real_shadows(strength)
+
+    monkeypatch.setattr(pipeline, "_saturate_u8", sat)
+    monkeypatch.setattr(pipeline, "_shadows_gain_u16", shadows)
+    lin = _linear_ramp()
+    render(lin, Edits())
+    assert calls == {"sat": 0, "shadows": 0}
+    render(lin, Edits(saturation=50))
+    assert calls["sat"] == 1
+    render(lin, Edits(shadows=50))
+    assert calls["shadows"] == 1
+
+
+def test_render_linear_identity_returns_input_untouched():
+    lin = _linear_ramp()
+    assert render_linear(lin, Edits()) is lin
+
+
+def test_render_always_returns_uint8():
+    # regression: the shadows branch used to drop the uint8 cast the old
+    # final astype provided, leaking float into every uint8 consumer
+    lin = _linear_ramp()
+    for edits in (
+        Edits(),
+        Edits(shadows=50),
+        Edits(saturation=50),
+        Edits(shadows=-50, saturation=50, contrast=20),
+    ):
+        assert render(lin, edits).dtype == np.uint8, edits
+
+
+def test_saturation_steps_snap_and_clamp():
+    assert Edits(saturation=500).saturation == 100
+    assert Edits(saturation=100).with_saturation_steps(5).saturation == 100
+    assert Edits(saturation=-100).with_saturation_steps(-5).saturation == -100
+
+
+def test_saturation_grayscale_double_and_monotonic():
+    import shutterbox.pipeline as pipeline
+
+    x = np.array([[[200, 100, 50]]], dtype=np.uint8)
+    gray = pipeline._saturate_u8(x, -100)
+    assert gray[0, 0, 0] == gray[0, 0, 1] == gray[0, 0, 2]
+
+    def spread(arr):
+        c = arr[0, 0].astype(np.int32)
+        return int(c.max() - c.min())
+
+    assert spread(pipeline._saturate_u8(x, 100)) > spread(x)
+    mono = [spread(pipeline._saturate_u8(x, s)) for s in (-100, -50, 0, 50, 100)]
+    assert mono == sorted(mono)

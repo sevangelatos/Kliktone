@@ -358,6 +358,8 @@ EXPECTED_SHORTCUTS = {
     "_act_c_plus": ["'"],
     "_act_s_minus": ["Alt+Up"],
     "_act_s_plus": ["Alt+Down"],
+    "_act_sat_minus": ["S"],
+    "_act_sat_plus": ["Shift+S"],
     "_act_sort": ["Ctrl+Shift+S"],
     "_act_collapse": ["Ctrl+B"],
     "_act_rot_left": ["Ctrl+Left"],
@@ -725,6 +727,20 @@ def test_readout_labels_signed_and_fixed_width(qapp, tmp_path):
     QApplication.processEvents()
     assert win._lbl_ev.text() == "+5.00 EV"
     assert win._lbl_tint.text() == "+150"
+
+
+def test_saturation_label_fixed_width(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    assert win._lbl_sat.text() == "0"
+    win._step_saturation(3)
+    assert win._lbl_sat.text() == "+30"
+    QApplication.processEvents()
+    width = win._lbl_sat.width()
+    for delta in (-3, 3, -10, 10):
+        win._step_saturation(delta)
+        QApplication.processEvents()
+        assert win._lbl_sat.width() == width
+    assert win._lbl_sat.text() == "+30"
 
 
 def test_delete_button_off_toolbar(qapp, tmp_path):

@@ -1,9 +1,10 @@
 """Sidecar JSON storage: ``<stem>.json`` next to each JPEG.
 
 Schema v2 (plan Rev 5 decision 1): ``{"version": 2, "exposure_ev": float,
-"wb_gain": [r, g, b], "contrast": int, "shadows": int}`` — flat, gains are
-the source of truth. Writes are atomic (tmp + ``os.replace``) and every
-write is v2.
+"wb_gain": [r, g, b], "contrast": int, "shadows": int,
+"saturation": int}`` — flat, gains are the source of truth. Writes are
+atomic (tmp + ``os.replace``) and every write is v2; older v2 files missing
+``saturation`` load it as 0.
 
 v1 sidecars are NOT migrated and NOT deleted: on load a v1 file is ignored
 (defaults returned, no warning) and the first new edit overwrites the path
