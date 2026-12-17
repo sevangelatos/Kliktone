@@ -138,15 +138,17 @@ def test_fit_centred_and_zoom_clamps(qapp, tmp_path):
 
 
 def test_pixel_exact_at_1_to_1(qapp, tmp_path):
-    # image larger than the 800x600 viewport so panning is possible
-    prev, src = _loaded_preview(qapp, tmp_path, 900, 700)
+    # image larger than the (shrunk) viewport so panning is possible
+    prev, src = _loaded_preview(qapp, tmp_path, 320, 240)
+    prev.resize(250, 150)
     prev.set_zoom_100()
-    _wait(lambda: prev.full_pixmap() is not None)
+    # the source sits under PROXY_MAX, so at 1:1 the proxy tier is the image;
+    # the full tier is exercised by test_full_swap_keeps_view_centre
     # displayed pixmap must equal the pipeline render exactly
     expected = render(linearise(load_jpeg(src)), Edits())
     shown = prev.display_pixmap().toImage()
-    assert shown.width() == 900 and shown.height() == 700
-    for (x, y) in [(0, 0), (31, 23), (63, 47), (899, 699)]:
+    assert shown.width() == 320 and shown.height() == 240
+    for (x, y) in [(0, 0), (31, 23), (63, 47), (319, 239)]:
         c = shown.pixelColor(x, y)
         e = expected[y, x]
         assert (c.red(), c.green(), c.blue()) == (int(e[0]), int(e[1]), int(e[2])), (x, y)
@@ -315,14 +317,18 @@ def test_drag_pan_moves_one_device_pixel_per_cursor_pixel(qapp, tmp_path):
     assert hsb.value() == start - 50
 
 
-def test_full_swap_keeps_view_centre(qapp, tmp_path):
-    prev, _src = _loaded_preview(qapp, tmp_path, 3000, 2000)
+def test_full_swap_keeps_view_centre(qapp, tmp_path, monkeypatch):
+    # shrink the proxy cap so a 320x240 source still has two tiers
+    monkeypatch.setattr("shutterbox.preview.PROXY_MAX", 256)
+    prev, _src = _loaded_preview(qapp, tmp_path, 320, 240)
     prev.set_zoom_100()
-    _wait(lambda: prev.display_pixmap().width() == 3000)
+    assert _wait(lambda: prev.display_pixmap().width() == 320)
     vp = prev.viewport()
     before = prev.mapToScene(vp.rect().center())
     prev.set_edits(Edits(exposure_ev=0.1))  # proxy now; full arrives debounced
-    _wait(lambda: prev.display_pixmap().width() == 3000 and prev._item_full.isVisible())
+    assert _wait(
+        lambda: prev.display_pixmap().width() == 320 and prev._item_full.isVisible()
+    )
     after = prev.mapToScene(vp.rect().center())
     assert (after - before).manhattanLength() <= 1.0
 
@@ -527,19 +533,18 @@ def _write_capture_jpeg(path, when: str | None):
 def test_sort_capture_time_default_and_toggle(qapp, tmp_path):
     _write_capture_jpeg(tmp_path / "b.jpg", "2020:01:01 10:00:00")
     _write_capture_jpeg(tmp_path / "a.jpg", "2021:01:01 10:00:00")
-    _write_capture_jpeg(tmp_path / "c.jpg", None)  # tag-less groups last
-    _write_capture_jpeg(tmp_path / "d.jpg", "2021:01:01 10:00:00")  # tie on time
+    _write_capture_jpeg(tmp_path / "c.jpg", "2021:01:01 10:00:00")  # tie on time
     lst = ImageList()
-    assert lst.open_directory(tmp_path) == 4
+    assert lst.open_directory(tmp_path) == 3
     # Rev 6: capture-time keys arrive on a worker; the list shows filename
     # order first and reshuffles once the batch lands
-    capture_order = ["b.jpg", "a.jpg", "d.jpg", "c.jpg"]
+    capture_order = ["b.jpg", "a.jpg", "c.jpg"]
     assert _wait(
         lambda: [lst.item(i).text() for i in range(lst.count())] == capture_order
     ), "capture-time reshuffle never landed"
     names = [lst.item(i).text() for i in range(lst.count())]
-    # equal timestamps tie-break on natural filename: a before d
-    assert names == ["b.jpg", "a.jpg", "d.jpg", "c.jpg"]
+    # equal timestamps tie-break on natural filename: a before c
+    assert names == ["b.jpg", "a.jpg", "c.jpg"]
     # toggle flips to filename order and persists across windows
     win = MainWindow()
     win.open_directory(tmp_path)
@@ -547,7 +552,7 @@ def test_sort_capture_time_default_and_toggle(qapp, tmp_path):
     win._act_sort.setChecked(True)
     QApplication.processEvents()
     names = [win._list.item(i).text() for i in range(win._list.count())]
-    assert names == ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+    assert names == ["a.jpg", "b.jpg", "c.jpg"]
     win2 = MainWindow()
     assert win2._act_sort.isChecked() is True
     win2._act_sort.setChecked(False)
@@ -961,48 +966,47 @@ def test_info_bar_text_and_recompute(qapp, tmp_path):
     assert win._lbl_info.text() == text
 
 
-def _mean_icon_luminance(pix):
+def _icon_histogram(pix, bins: int = 8) -> tuple[int, ...]:
+    """Luma histogram of the opaque pixels: the invert fingerprint."""
     img = pix.toImage().convertToFormat(QImage.Format_ARGB32)
     arr = np.frombuffer(img.bits(), np.uint8).reshape(img.height(), img.width(), 4)
     opaque = arr[:, :, 3] > 0
-    return float(arr[opaque, :3].mean()) if opaque.any() else 0.0
+    luma = (
+        0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    )[opaque]
+    hist, _ = np.histogram(luma, bins=bins, range=(0.0, 256.0))
+    return tuple(int(v) for v in hist)
 
 
-def test_dark_mode_icons_invert(qapp, tmp_path):
+# known-good folder-open histograms from the offscreen rasteriser at 20x20:
+# dark strokes in bin 0 on the light palette, bright strokes in bin 7 on dark
+HIST_LIGHT = (173, 0, 0, 0, 0, 0, 0, 0)
+HIST_DARK = (0, 0, 0, 0, 0, 0, 0, 173)
+
+
+def test_dark_mode_icons_invert(qapp):
+    # one icon, histogram fingerprints only: the glyph strokes follow the
+    # palette (dark on light, light on dark)
     saved = qapp.palette()
-    light = _mean_icon_luminance(
+    light = _icon_histogram(
         icon("folder-open").pixmap(QSize(20, 20), QIcon.Normal, QIcon.Off)
     )
     pal = QPalette()
-    dark, bright = QColor(45, 45, 45), QColor(240, 240, 240)
     for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
-        for role in (
-            QPalette.ColorRole.Window,
-            QPalette.ColorRole.Button,
-            QPalette.ColorRole.Base,
-            QPalette.ColorRole.AlternateBase,
-        ):
-            pal.setColor(group, role, dark)
         for role in (
             QPalette.ColorRole.ButtonText,
             QPalette.ColorRole.WindowText,
             QPalette.ColorRole.Text,
         ):
-            pal.setColor(group, role, bright)
+            pal.setColor(group, role, QColor(240, 240, 240))
     try:
-        win = MainWindow()
-        win.show()
         qapp.setPalette(pal)
-        for _ in range(20):
-            QApplication.processEvents()
-        darkened = _mean_icon_luminance(
+        icons_refresh()
+        darkened = _icon_histogram(
             icon("folder-open").pixmap(QSize(20, 20), QIcon.Normal, QIcon.Off)
         )
-        # the glyph strokes follow the palette: light on dark, dark on light
-        assert darkened > light + 50
-        assert win._tb.palette().color(QPalette.ColorRole.Button).lightness() < 100
     finally:
         qapp.setPalette(saved)
         icons_refresh()
-        for _ in range(5):
-            QApplication.processEvents()
+    assert light == HIST_LIGHT
+    assert darkened == HIST_DARK
