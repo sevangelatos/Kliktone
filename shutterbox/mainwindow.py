@@ -304,19 +304,19 @@ class MainWindow(QMainWindow):
         self._add_readout(self._act_t_minus, self._lbl_tint, self._act_t_plus)
 
         self._act_c_minus = self._action(
-            "minus", "Contrast −10 (;)", lambda: self._step_contrast(-1)
+            "contrast-minus", "Contrast −10 (;)", lambda: self._step_contrast(-1)
         )
         self._act_c_minus.setShortcut(";")
         self._act_c_plus = self._action(
-            "plus", "Contrast +10 (')", lambda: self._step_contrast(1)
+            "contrast-plus", "Contrast +10 (')", lambda: self._step_contrast(1)
         )
         self._act_c_plus.setShortcut("'")
         self._act_s_minus = self._action(
-            "minus", "Shadows −10 (Alt+Up)", lambda: self._step_shadows(-1)
+            "shadows-minus", "Shadows −10 (Alt+Up)", lambda: self._step_shadows(-1)
         )
         self._act_s_minus.setShortcut("Alt+Up")
         self._act_s_plus = self._action(
-            "plus", "Shadows +10 (Alt+Down)", lambda: self._step_shadows(1)
+            "shadows-plus", "Shadows +10 (Alt+Down)", lambda: self._step_shadows(1)
         )
         self._act_s_plus.setShortcut("Alt+Down")
         self._act_auto_wb = self._action(

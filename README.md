@@ -232,8 +232,10 @@ the classic tag 4198 uses the scene enum below.
 ## Icons
 
 Toolbar glyphs are vendored from **Tabler Icons** (outline style, MIT
-license), 22 SVGs, see `shutterbox/icons/ATTRIBUTION` for the full notice
-and file list.
+license): 22 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
+`contrast-minus`, `shadows-plus`, `shadows-minus`) are hand-drawn for this
+project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
+list.
 
 ## Known limitations
 

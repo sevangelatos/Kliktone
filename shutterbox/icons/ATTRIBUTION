@@ -14,8 +14,15 @@ zoom-out, rotate, rotate-clockwise, file-download.
 
 Used by shutterbox/icons.py; see ATTRIBUTION line in README.md.
 
-fit-to-screen.svg and aspect-ratio.svg are original work
-so the two glyphs are reused under the same terms as this project.
+shutterbox hand-drawn glyphs
+-----------------------------
+
+fit-to-screen.svg,aspect-ratio.svg, contrast-plus.svg, contrast-minus.svg, shadows-plus.svg and
+shadows-minus.svg are original work for this project (Rev 6): a circle split
+vertically (white / black halves) or horizontally (gray / dark-gray halves),
+with the perimeter and the +/- subscript in currentColor so they follow the
+system palette. No third-party license is involved.
+
 
 MIT License
 

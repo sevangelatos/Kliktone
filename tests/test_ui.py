@@ -639,6 +639,109 @@ def _rect_jpeg(path, w: int, h: int) -> Path:
     return path
 
 
+# -- icons: contrast/shadows glyphs (Rev 6 decision 8) --------------------------
+def _icon_bytes(name: str, size: int = 32) -> np.ndarray:
+    img = icon(name).pixmap(size, size).toImage().convertToFormat(QImage.Format_RGBA8888)
+    return np.frombuffer(img.bits(), np.uint8).copy()
+
+
+def test_contrast_shadows_icons_distinct_and_palette_aware(qapp):
+    names = [
+        "contrast-plus",
+        "contrast-minus",
+        "shadows-plus",
+        "shadows-minus",
+        "plus",
+        "minus",
+    ]
+    arrs = {n: _icon_bytes(n) for n in names}
+    for i, a in enumerate(names):
+        for b in names[i + 1 :]:
+            assert not np.array_equal(arrs[a], arrs[b]), f"{a} == {b}"
+    # the perimeter carries currentColor: dark palette must change the render
+    orig = qapp.palette()
+    dark = QPalette(orig)
+    dark.setColor(
+        QPalette.ColorGroup.Active, QPalette.ColorRole.ButtonText, QColor(240, 240, 240)
+    )
+    qapp.setPalette(dark)
+    icons_refresh()
+    try:
+        for n in names:
+            assert not np.array_equal(arrs[n], _icon_bytes(n)), f"{n} ignores palette"
+    finally:
+        qapp.setPalette(orig)
+        icons_refresh()
+
+
+def test_toolbar_contrast_shadows_use_own_icons(qapp, monkeypatch):
+    import shutterbox.mainwindow as mw
+
+    seen: list[str] = []
+    real = mw.icon
+
+    def spy(name):
+        seen.append(name)
+        return real(name)
+
+    monkeypatch.setattr(mw, "icon", spy)
+    win = MainWindow()
+    try:
+        for want in ("contrast-plus", "contrast-minus", "shadows-plus", "shadows-minus"):
+            assert want in seen
+    finally:
+        win.close()
+
+
+def _has_dot(win, path) -> bool:
+    """True when the row icon carries the orange edited-corner dot."""
+    item = win._list._by_path.get(str(path))
+    assert item is not None
+    pm = item.icon().pixmap(160, 160)
+    img = pm.toImage().convertToFormat(QImage.Format_RGB32)
+    arr = np.frombuffer(img.bits(), np.uint8).reshape(img.height(), img.width(), 4)
+    b, g, r = arr[..., 0].astype(int), arr[..., 1].astype(int), arr[..., 2].astype(int)
+    return bool(((abs(b) < 12) & (abs(g - 140) < 24) & (abs(r - 255) < 12)).any())
+
+
+def test_marker_recomposes_after_eviction_on_every_mutation_path(qapp, tmp_path):
+    """Rev 6 decision 7: an edit whose thumb was LRU-evicted still recomposes
+    the dot, because refresh_marker re-queues the miss instead of dropping it.
+    Covered for every path that writes a sidecar."""
+    a = _rect_jpeg(tmp_path / "a.jpg", 200, 100)
+    _rect_jpeg(tmp_path / "b.jpg", 200, 100)
+    _rect_jpeg(tmp_path / "c.jpg", 200, 100)
+    win = MainWindow()
+    win.show()
+    win.open_directory(tmp_path)
+    win._list.wait_for_thumbs(30000)
+    QApplication.processEvents()
+    win._list.select_row(0)
+    _wait(lambda: win._path == str(a))
+
+    def mutate_and_expect(trigger, want_dot):
+        win._list._cache.pop(str(a), None)  # simulate an LRU eviction
+        trigger()
+        assert win._list.wait_for_thumbs(30000)
+        QApplication.processEvents()
+        assert _wait(lambda: _has_dot(win, a) is want_dot), (
+            f"dot {want_dot} never landed after {trigger.__name__ if hasattr(trigger, '__name__') else 'mutation'}"
+        )
+
+    mutate_and_expect(win._act_c_plus.trigger, True)
+    mutate_and_expect(win.undo, False)
+    mutate_and_expect(win.redo, True)
+    win._act_copy.trigger()
+    mutate_and_expect(win._act_paste.trigger, True)
+    win._list.clearSelection()
+    win._list.item(0).setSelected(True)
+    win._list.item(1).setSelected(True)
+    mutate_and_expect(win._act_apply_sel.trigger, True)
+    mutate_and_expect(win._act_reset.trigger, False)
+    mutate_and_expect(win._act_auto_wb.trigger, True)
+    win.close()
+
+
 def test_stale_thumb_decode_is_dropped(qapp, tmp_path):
     """Rev 6: a thumb job in flight while the file rotates must not re-cache
     the pre-rotation image once the invalidation bump lands."""
