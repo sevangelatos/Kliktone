@@ -35,8 +35,6 @@ SAT_LO = 15  # sRGB 0-255 domain: below this = crushed/suspect
 DOWNSAMPLE_CAP = 512  # long edge of the analysis frame
 NEUTRAL_FRACTION = 0.10  # most-neutral fraction of survivors used as reference
 
-IDENTITY = np.ones(3, dtype=np.float64)
-
 
 def _downsample_box(arr: np.ndarray, cap: int) -> np.ndarray:
     """Area-average (PIL BOX) downscale to ``cap`` on the long edge."""

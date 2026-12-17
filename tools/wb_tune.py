@@ -107,6 +107,17 @@ def _down_cap(arr: np.ndarray, cap: int = 256) -> np.ndarray:
     )
 
 
+def _down_to_height(arr: np.ndarray, height: int) -> np.ndarray:
+    """BOX-resize to ``height`` px keeping the aspect ratio."""
+    scale = height / arr.shape[0]
+    return np.array(
+        Image.fromarray(arr).resize(
+            (max(1, round(arr.shape[1] * scale)), height), Image.BOX
+        ),
+        dtype=np.uint8,
+    )
+
+
 def evaluate(src: Path, shots_dir: Path | None = None) -> Row:
     """One sample: auto WB vs the sidecar's hand-edited gains."""
     arr = load_jpeg(src)
@@ -128,7 +139,7 @@ def evaluate(src: Path, shots_dir: Path | None = None) -> Row:
 
     if shots_dir is not None:
         strip = np.concatenate(
-            [_down_cap(a, STRIP_HEIGHT * 2) for a in (arr, out_a, out_b)], axis=1
+            [_down_to_height(a, STRIP_HEIGHT) for a in (arr, out_a, out_b)], axis=1
         )
         Image.fromarray(strip).save(shots_dir / f"wb-{src.stem}.png")
 
