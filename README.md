@@ -248,10 +248,11 @@ the classic tag 4198 uses the scene enum below.
 ## Icons
 
 Toolbar glyphs are vendored from **Tabler Icons** (outline style, MIT
-license): 21 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
+license): 20 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
 `contrast-minus`, `shadows-plus`, `shadows-minus`), the two saturation
 rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour), the
-export tray glyph (`export`) and the application icon (`camera-vintage`, a
+export tray glyph (`export`), the reset-edits glyph (`refresh`, a clock ring
+with a counter-clockwise arrow) and the application icon (`camera-vintage`, a
 flat-colour stylised 1900s box camera, window icon and About box) are
 hand-drawn for this project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
 list.

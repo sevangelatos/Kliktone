@@ -1,8 +1,8 @@
 <!--
-tags: [reload, sync, update, reset, arrows, loader, spinner, restart, refresh]
+tags: [reset, revert, history, original, clock, back, restore]
 category: Arrows
-version: "1.0"
-unicode: "eb13"
+redrawn after revert.png: a clock ring with a counter-clockwise sweep and a
+solid arrowhead; keeps the set's 24x24 / stroke-2 / currentColor language.
 -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
@@ -15,6 +15,8 @@ unicode: "eb13"
   stroke-linecap="round"
   stroke-linejoin="round"
 >
-  <path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" />
-  <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" />
+  <path d="M10.33 18.8 A7.5 7.5 0 1 0 6.06 11.09" />
+  <path d="M13.5 12 V7.8" />
+  <path d="M13.5 12 L16.2 15.2" />
+  <path d="M1.7 10.5 L6.1 11.15 L6.1 15.5 Z" fill="currentColor" stroke-width="1.5" />
 </svg>
