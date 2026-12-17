@@ -58,7 +58,9 @@ from .pipeline import (
     Edits,
     deviation_from_neutral,
     gains_from_mean,
+    invert_gains,
     linear_to_srgb,
+    wb_gains,
 )
 from .preview import Preview
 from .sidecar import load as load_sidecar
@@ -261,6 +263,19 @@ class MainWindow(QMainWindow):
         self._fit_label(self._lbl_c, f"{STRENGTH_MAX:+d}")
         self._fit_label(self._lbl_s, f"{STRENGTH_MAX:+d}")
         self._fit_label(self._lbl_sat, f"{STRENGTH_MAX:+d}")
+        # Clicking a value label resets its own row to neutral (plan D14).
+        self._row_reset = {
+            self._lbl_ev: "ev",
+            self._lbl_k: "k",
+            self._lbl_tint: "tint",
+            self._lbl_c: "contrast",
+            self._lbl_s: "shadows",
+            self._lbl_sat: "saturation",
+        }
+        for label in self._row_reset:
+            label.installEventFilter(self)
+            label.setCursor(Qt.PointingHandCursor)
+            label.setToolTip("Reset to 0")
         self._act_ev_minus = self._action(
             "minus", "Exposure −⅓ EV (-)", lambda: self._step_exposure(-1)
         )
@@ -305,24 +320,28 @@ class MainWindow(QMainWindow):
         )
         self._act_c_plus.setShortcut("'")
         self._act_s_minus = self._action(
-            "shadows-minus", "Shadows −10 (Alt+Up)", lambda: self._step_shadows(-1)
+            "shadows-minus", "Shadows −10 (Alt+Down)", lambda: self._step_shadows(-1)
         )
-        self._act_s_minus.setShortcut("Alt+Up")
+        self._act_s_minus.setShortcut("Alt+Down")
         self._act_s_plus = self._action(
-            "shadows-plus", "Shadows +10 (Alt+Down)", lambda: self._step_shadows(1)
+            "shadows-plus", "Shadows +10 (Alt+Up)", lambda: self._step_shadows(1)
         )
-        self._act_s_plus.setShortcut("Alt+Down")
+        self._act_s_plus.setShortcut("Alt+Up")
         self._add_readout(self._act_c_minus, self._lbl_c, self._act_c_plus, separator=True)
         self._add_readout(self._act_s_minus, self._lbl_s, self._act_s_plus, separator=True)
 
         self._act_sat_minus = self._action(
-            "saturation-minus", "Saturation −10 (s)", lambda: self._step_saturation(-1)
+            "saturation-minus",
+            "Saturation −10 (Shift+;)",
+            lambda: self._step_saturation(-1),
         )
-        self._act_sat_minus.setShortcut("s")
+        self._act_sat_minus.setShortcut("Shift+;")
         self._act_sat_plus = self._action(
-            "saturation-plus", "Saturation +10 (Shift+S)", lambda: self._step_saturation(1)
+            "saturation-plus",
+            "Saturation +10 (Shift+')",
+            lambda: self._step_saturation(1),
         )
-        self._act_sat_plus.setShortcut("Shift+S")
+        self._act_sat_plus.setShortcut("Shift+'")
         self._add_readout(self._act_sat_minus, self._lbl_sat, self._act_sat_plus)
 
         self._act_delete = self._action(
@@ -513,6 +532,29 @@ class MainWindow(QMainWindow):
         self._tb.addWidget(label)
         if separator:
             self._tb.addSeparator()
+
+    def _reset_row(self, row: str) -> None:
+        """Neutralise one toolbar row; an already-neutral row is a no-op."""
+        if self._path is None or self._current_stack() is None:
+            return
+        e = self._edits
+        if row == "ev":
+            new = dataclasses.replace(e, exposure_ev=0.0)
+        elif row == "contrast":
+            new = dataclasses.replace(e, contrast=0)
+        elif row == "shadows":
+            new = dataclasses.replace(e, shadows=0)
+        elif row == "saturation":
+            new = dataclasses.replace(e, saturation=0)
+        else:
+            k, t = invert_gains(e.wb_gain)
+            if row == "k":
+                new = dataclasses.replace(e, wb_gain=tuple(wb_gains(K_DEFAULT, t)))
+            else:  # tint row
+                new = dataclasses.replace(e, wb_gain=tuple(wb_gains(k, 0)))
+        if new == e:
+            return  # nothing to reset: no undo entry, no write
+        self._commit(new)
 
     # -- toolbar handlers ------------------------------------------------------------
     def _on_open_folder(self) -> None:
@@ -856,6 +898,14 @@ class MainWindow(QMainWindow):
             self._preview.setFocus(Qt.OtherFocusReason)
 
     def eventFilter(self, obj, event):  # noqa: N802
+        row = self._row_reset.get(obj)
+        if (
+            row is not None
+            and event.type() == QEvent.MouseButtonPress
+            and event.button() == Qt.LeftButton
+        ):
+            self._reset_row(row)
+            return True
         if event.type() in (
             QEvent.ShortcutOverride,
             QEvent.KeyPress,

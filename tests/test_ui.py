@@ -31,6 +31,7 @@ from shutterbox.pipeline import (
     CONTRAST_STEP,
     DEFAULT_EDITS,
     Edits,
+    K_DEFAULT,
     SHADOWS_STEP,
     linearise,
     load_jpeg,
@@ -38,6 +39,7 @@ from shutterbox.pipeline import (
 )
 from shutterbox.preview import ZOOM_MAX, ZOOM_MIN, Preview
 from shutterbox.sidecar import load as load_sidecar
+from shutterbox.sidecar import sidecar_path
 from shutterbox.sidecar import save as save_sidecar
 
 
@@ -379,10 +381,10 @@ EXPECTED_SHORTCUTS = {
     "_act_t_plus": ["]"],
     "_act_c_minus": [";"],
     "_act_c_plus": ["'"],
-    "_act_s_minus": ["Alt+Up"],
-    "_act_s_plus": ["Alt+Down"],
-    "_act_sat_minus": ["S"],
-    "_act_sat_plus": ["Shift+S"],
+    "_act_s_minus": ["Alt+Down"],
+    "_act_s_plus": ["Alt+Up"],
+    "_act_sat_minus": ["Shift+;"],
+    "_act_sat_plus": ["Shift+'"],
     "_act_sort": ["Ctrl+Shift+S"],
     "_act_collapse": ["Ctrl+B"],
     "_act_rot_left": ["Ctrl+Left"],
@@ -438,6 +440,77 @@ def test_every_action_has_menu_entry_and_shortcut(qapp):
         assert name is not None, f"menu action not registered: {act.text()!r}"
         if name not in NO_SHORTCUT and name not in TOOLBAR_ONLY:
             assert act.shortcuts(), f"{name} has no shortcut"
+
+
+def _click_label(win, label, button=Qt.LeftButton):
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtCore import QEvent
+
+    event = QMouseEvent(
+        QEvent.MouseButtonPress,
+        QPointF(2.0, 2.0),
+        QPointF(2.0, 2.0),
+        button,
+        button,
+        Qt.NoModifier,
+    )
+    QApplication.sendEvent(label, event)
+
+
+def test_saturation_and_shadows_shortcut_directions(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._act_sat_minus.trigger()
+    assert win._edits.saturation == -10
+    win._act_sat_plus.trigger()
+    win._act_sat_plus.trigger()
+    assert win._edits.saturation == 10
+    # Alt+Up steps +10 and Alt+Down steps -10 (plan D13 flips the old pair)
+    win._act_s_plus.trigger()
+    assert win._edits.shadows == 10
+    win._act_s_minus.trigger()
+    assert win._edits.shadows == 0
+
+
+def test_click_value_label_resets_own_row(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    stack = win._current_stack()
+    win._act_ev_plus.trigger()
+    win._act_c_plus.trigger()
+    depth = len(stack._items)
+    assert win._edits.exposure_ev != 0 and win._edits.contrast != 0
+    _click_label(win, win._lbl_ev, button=Qt.RightButton)
+    assert win._edits.exposure_ev != 0, "only the left button resets"
+    _click_label(win, win._lbl_ev)
+    assert win._edits.exposure_ev == 0.0
+    assert win._edits.contrast != 0, "reset must touch only its own row"
+    assert len(stack._items) == depth + 1, "one undo entry per reset"
+    edits_disk, _ = load_sidecar(win._path)
+    assert edits_disk.exposure_ev == 0.0
+    win.undo()
+    assert win._edits.exposure_ev != 0.0
+
+
+def test_click_k_and_tint_labels_reset_manifold_rows(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    win._act_k_plus.trigger()
+    win._act_t_plus.trigger()
+    assert win._edits.temperature_k != K_DEFAULT
+    _click_label(win, win._lbl_k)
+    assert win._edits.temperature_k == K_DEFAULT
+    assert win._edits.tint != 0, "K reset must keep the tint row"
+    _click_label(win, win._lbl_tint)
+    assert win._edits.tint == 0
+
+
+def test_click_neutral_label_is_no_op(qapp, tmp_path):
+    win = _window3(qapp, tmp_path)
+    stack = win._current_stack()
+    depth = len(stack._items)
+    _click_label(win, win._lbl_ev)
+    _click_label(win, win._lbl_k)
+    _click_label(win, win._lbl_sat)
+    assert len(stack._items) == depth, "no undo entry for a neutral row"
+    assert not sidecar_path(win._path).exists(), "no sidecar write for a no-op"
 
 
 def test_sort_setting_parses_ini_strings(qapp):

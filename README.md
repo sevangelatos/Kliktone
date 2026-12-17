@@ -144,8 +144,8 @@ the line.
 | `,` / `.` | temperature − / + 250 K |
 | `[` / `]` | tint − / + 10 |
 | `;` / `'` | contrast − / + 5 |
-| `Alt+Up` / `Alt+Down` | shadows − / + 10 |
-| `s` / `Shift+S` | saturation − / + 10 |
+| `Alt+Up` / `Alt+Down` | shadows + / − 10 |
+| `Shift+;` / `Shift+'` | saturation − / + 10 |
 | `Left` / `Right` | previous / next image |
 | `Ctrl+-` / `Ctrl+0` / `Ctrl+1` / `Ctrl+=` | zoom out / fit / 1:1 / zoom in |
 | `Ctrl+Shift+S` | sort by filename |
@@ -154,6 +154,7 @@ the line.
 | `1` / `0` / `F` (in preview) | 100% / fit zoom |
 | double-click (in preview) | toggle fit ↔ 1:1 |
 | wheel / drag (in preview) | zoom at cursor / pan |
+| click (value label) | reset that row to 0 |
 
 ## Sidecar schema
 
