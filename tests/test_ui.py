@@ -693,25 +693,44 @@ def test_delete_button_off_toolbar(qapp, tmp_path):
 
 
 def test_toolbar_cluster_arrangement(qapp, tmp_path):
+    from PySide6.QtWidgets import QWidgetAction
+
     win = _window3(qapp, tmp_path)
     acts = [a for a in win._tb.actions() if a is not None]
     assert win._act_rot_left not in acts
     assert win._act_rot_right not in acts
-    i_k = acts.index(win._act_k_plus)
-    i_pick = acts.index(win._act_picker)
-    i_awb = acts.index(win._act_auto_wb)
-    i_t = acts.index(win._act_t_minus)
-    assert i_k < i_pick < i_awb < i_t
-    # the WB block (K | tools | tint) carries gaps, no separators
-    wb_block = acts[acts.index(win._act_k_minus) : i_t]
-    assert not any(a.isSeparator() for a in wb_block)
-    # the exposure/WB boundary is a separator
-    ev_k = acts[acts.index(win._act_ev_minus) : acts.index(win._act_k_minus)]
-    assert any(a.isSeparator() for a in ev_k)
     # open and export sit adjacent, no separator between them
     o = acts.index(win._act_open)
     e = acts.index(win._act_export)
     assert not any(a.isSeparator() for a in acts[o:e])
+    # cluster order: EV, K, tint, WB tools, contrast
+    assert (
+        acts.index(win._act_ev_minus)
+        < acts.index(win._act_k_minus)
+        < acts.index(win._act_t_minus)
+        < acts.index(win._act_picker)
+        < acts.index(win._act_auto_wb)
+        < acts.index(win._act_c_minus)
+    )
+
+    def readout(minus, plus, label, sep):
+        i = acts.index(minus)
+        assert acts[i + 1] is plus  # the step buttons sit adjacent
+        label_act = next(
+            a for a in acts
+            if isinstance(a, QWidgetAction) and a.defaultWidget() is label
+        )
+        assert acts.index(label_act) == i + 2  # value label after them
+        assert acts[i + 3].isSeparator() is sep
+
+    readout(win._act_ev_minus, win._act_ev_plus, win._lbl_ev, True)
+    readout(win._act_k_minus, win._act_k_plus, win._lbl_k, True)
+    readout(win._act_t_minus, win._act_t_plus, win._lbl_tint, True)
+    # the WB tools pair carries no separator inside, and is fenced by one
+    i_t = acts.index(win._act_t_minus)
+    i_c = acts.index(win._act_c_minus)
+    assert not any(a.isSeparator() for a in acts[i_t + 4 : i_c - 1])
+    assert acts[i_c - 1].isSeparator()
 
 
 def test_space_hold_is_exactly_two_events(qapp, tmp_path):

@@ -313,11 +313,7 @@ class MainWindow(QMainWindow):
         )
         self._act_k_plus.setShortcut(".")
         self._add_readout(self._act_k_minus, self._lbl_k, self._act_k_plus)
-        # WB tools cluster: picker and auto-WB sit inside the WB block
-        # (K | tools | tint), separated by gaps only
-        tb.addAction(self._act_picker)
-        tb.addAction(self._act_auto_wb)
-        tb.addWidget(self._gap())
+        tb.addSeparator()
 
         self._act_t_minus = self._action(
             "droplet-minus", "Tint −10 ([)", lambda: self._step_tint(-1)
@@ -328,6 +324,10 @@ class MainWindow(QMainWindow):
         )
         self._act_t_plus.setShortcut("]")
         self._add_readout(self._act_t_minus, self._lbl_tint, self._act_t_plus, separator=True)
+
+        tb.addAction(self._act_picker)
+        tb.addAction(self._act_auto_wb)
+        tb.addSeparator()
 
         self._act_c_minus = self._action(
             "contrast-minus", "Contrast −10 (;)", lambda: self._step_contrast(-1)
@@ -533,12 +533,6 @@ class MainWindow(QMainWindow):
         self._lbl_info.setText(text)
         self._lbl_info.setToolTip(text)
 
-    def _gap(self, width: int = 10) -> QWidget:
-        """Fixed-width spacer widget for the toolbar."""
-        w = QWidget()
-        w.setFixedWidth(width)
-        return w
-
     def _fit_label(self, label: QLabel, widest: str) -> None:
         """Reserve the width of the widest string so the box never jitters."""
         label.setMinimumWidth(label.fontMetrics().horizontalAdvance(widest))
@@ -548,12 +542,10 @@ class MainWindow(QMainWindow):
         self, left: QAction, label: QLabel, right: QAction, separator: bool = False
     ) -> None:
         self._tb.addAction(left)
-        self._tb.addWidget(label)
         self._tb.addAction(right)
+        self._tb.addWidget(label)
         if separator:
             self._tb.addSeparator()
-        else:
-            self._tb.addWidget(self._gap())
 
     # -- toolbar handlers ------------------------------------------------------------
     def _on_open_folder(self) -> None:
