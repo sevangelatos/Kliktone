@@ -83,10 +83,6 @@ def _fmt_strength(s: int) -> str:
     return f"{s:+d}" if s else "0"
 
 
-class _ExportSignals(QObject):
-    exported = Signal(object, object)  # Path | None, error str | None
-
-
 class _ExportBatchSignals(QObject):
     file_done = Signal(int, object, object)  # dispatch index, src, out path
     file_failed = Signal(int, object, object)  # dispatch index, src, error str
@@ -127,33 +123,6 @@ class _ExportFileJob(QRunnable):
         self._signals.file_done.emit(self._index, self._src, str(out))
 
 
-class _ExportJob(QRunnable):
-    def __init__(self, src: str, opts: dict, signals) -> None:
-        super().__init__()
-        self._src = src
-        self._opts = opts
-        self._signals = signals
-
-    def run(self) -> None:
-        out = None
-        err = None
-        try:
-            out = exporter.export(
-                self._src,
-                dst_dir=self._opts["dst_dir"],
-                fmt=self._opts["fmt"],
-                quality=self._opts["quality"],
-                downscale_on=self._opts["downscale"],
-                cap=self._opts["cap"],
-            )
-        except Exception as exc:  # ExportError and anything else
-            err = str(exc)
-        try:
-            self._signals.exported.emit(out, err)
-        except RuntimeError:
-            pass  # window gone at shutdown
-
-
 class MainWindow(QMainWindow):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -167,7 +136,6 @@ class MainWindow(QMainWindow):
         self._copied: Edits | None = None
         self._trash_root: Path | None = None  # tests override
         self._export_running = False
-        self._export_signals = None
         self._export_batch_signals = None
         self._export_progress = (0, 0)
         self._export_progress_history = []
@@ -186,7 +154,7 @@ class MainWindow(QMainWindow):
     # -- construction ------------------------------------------------------------
     def _build_ui(self) -> None:
         self._icon_actions: list[tuple[QAction, str]] = []
-        # decision 17: export-selected runs on its own pool, capped at 8
+        # decision 17: export batches run on their own pool, capped at 8
         self._export_pool = QThreadPool(self)
         self._export_pool.setMaxThreadCount(8)
         central = QFrame(self)
@@ -230,7 +198,7 @@ class MainWindow(QMainWindow):
         tb.addAction(self._act_open)
 
         self._act_export = self._action(
-            "share", "Export current… (Ctrl+E)", self._export_current
+            "export", "Export all… (Ctrl+E)", self._export_all
         )
         self._act_export.setShortcut("Ctrl+E")
         tb.addAction(self._act_export)
@@ -238,7 +206,6 @@ class MainWindow(QMainWindow):
             "file-download", "Export selected… (Ctrl+Shift+E)", self._export_selected
         )
         self._act_export_sel.setShortcut("Ctrl+Shift+E")
-        tb.addAction(self._act_export_sel)
         tb.addSeparator()
 
         self._act_undo = self._action("arrow-back-up", "Undo (Ctrl+Z)", self.undo)
@@ -1060,39 +1027,22 @@ class MainWindow(QMainWindow):
             self._refresh_edit_ui()
 
     # -- export --------------------------------------------------------------------------------
-    def _export_current(self) -> None:
-        if self._path is None or self._export_running:
+    def _export_all(self) -> None:
+        """Batch-export every JPEG in the scanned folder with current opts."""
+        if self._export_running:
+            return
+        targets = self._list.all_paths()
+        if not targets:
+            self.statusBar().showMessage("export all: no images in the folder", 5000)
             return
         self._before_modal()
-        dlg = ExportDialog(self._path, self)
+        dlg = ExportDialog(targets[0], self)
+        dlg.setWindowTitle(f"Export {len(targets)} images…")
         if dlg.exec() != QDialog.Accepted:
             return
         opts = dlg.values()
         dlg.remember_destination()
-        self._export_running = True
-        self._act_export.setEnabled(False)
-        self._export_signals = _ExportSignals()
-        self._export_signals.exported.connect(self._on_exported)
-        self.statusBar().showMessage(f"Exporting {Path(self._path).name}…", 5000)
-        QThreadPool.globalInstance().start(
-            _ExportJob(self._path, opts, self._export_signals)
-        )
-
-    def _on_exported(self, out, err) -> None:
-        self._export_running = False
-        self._act_export.setEnabled(
-            self._path is not None and not self._export_running
-        )
-        if err is not None:
-            QMessageBox.critical(self, "Export failed", err)
-            self.statusBar().showMessage(f"export failed: {err}", 8000)
-            return
-        self.statusBar().showMessage(f"Exported {Path(out).name}", 6000)
-        if self._scan_dir is not None and Path(out).parent == self._scan_dir:
-            self.open_directory(self._scan_dir)
-            self.statusBar().showMessage(
-                f"Exported {Path(out).name} into the scanned folder; list refreshed", 8000
-            )
+        self._start_export_batch(targets, opts)
 
     def _export_selected(self) -> None:
         if self._export_running:
@@ -1110,7 +1060,7 @@ class MainWindow(QMainWindow):
             return
         opts = dlg.values()
         dlg.remember_destination()
-        self._start_export_selected(targets, opts)
+        self._start_export_batch(targets, opts)
 
     def _export_precheck(self, dst: Path) -> str | None:
         """Pre-write checks for a batch export; None when all pass."""
@@ -1124,7 +1074,7 @@ class MainWindow(QMainWindow):
             return f"destination not writable: {dst}"
         return None
 
-    def _start_export_selected(self, targets: list[str], opts: dict) -> None:
+    def _start_export_batch(self, targets: list[str], opts: dict) -> None:
         problem = self._export_precheck(Path(opts["dst_dir"]))
         if problem is not None:
             QMessageBox.critical(self, "Export failed", problem)
@@ -1253,7 +1203,9 @@ class MainWindow(QMainWindow):
             self._act_copy,
         ):
             act.setEnabled(has_img)
-        self._act_export.setEnabled(has_img and not self._export_running)
+        self._act_export.setEnabled(
+            self._list.count() > 0 and not self._export_running
+        )
         self._act_export_sel.setEnabled(
             bool(self._list.selected_paths()) and not self._export_running
         )

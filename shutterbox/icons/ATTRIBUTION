@@ -6,10 +6,10 @@ https://tabler.io/icons
 Repository: https://github.com/tabler/tabler-icons
 Copyright (c) Tabler contributors and authors.
 
-22 SVG files vendored verbatim from icons/outline/ (fetched 2026-12-17):
+21 SVG files vendored verbatim from icons/outline/ (fetched 2026-12-17):
 plus, minus, temperature, temperature-minus, temperature-plus, droplet-plus,
 droplet-minus, arrow-back-up, arrow-forward-up, refresh, color-picker,
-copy, clipboard, trash, share, folder-open, layout-sidebar, zoom-in,
+copy, clipboard, trash, folder-open, layout-sidebar, zoom-in,
 zoom-out, rotate, rotate-clockwise, file-download.
 
 Used by shutterbox/icons.py; see ATTRIBUTION line in README.md.
@@ -22,6 +22,11 @@ shadows-minus.svg are original work for this project (Rev 6): a circle split
 vertically (white / black halves) or horizontally (gray / dark-gray halves),
 with the perimeter and the +/- subscript in currentColor so they follow the
 system palette. No third-party license is involved.
+
+export.svg (a tray open at the top with an arrow coming out of it,
+currentColor), saturation-plus.svg and saturation-minus.svg (fixed-colour
+rainbow rings) and camera-vintage.svg (a flat-colour 1900s box camera) are
+also original work for this project; no third-party license is involved.
 
 
 MIT License

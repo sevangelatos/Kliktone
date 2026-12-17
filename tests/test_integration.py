@@ -329,7 +329,8 @@ def test_export_while_picker_armed(qapp, monkeypatch):
         }
     )
     monkeypatch.setattr(ExportDialog, "remember_destination", lambda self: None)
-    win._export_current()
+    summaries = _capture_summaries(win)
+    win._export_all()
     _wait(lambda: not win._export_running)
     assert list(dst.glob("a.jpg"))
     assert win._preview.picker_active()  # picker survives the export
@@ -356,7 +357,8 @@ def test_export_into_scan_dir_refreshes_list(qapp):
     out2 = d / f"exp_{out.name}"
     out.rename(out2)
     win._scan_dir = d
-    win._on_exported(out2, None)
+    _capture_summaries(win)
+    win._on_batch_finished({"ok": [str(out2)], "failures": []})
     _wait(lambda: win._list.count() == 2)
     names = [win._list.item(i).text() for i in range(win._list.count())]
     assert "a.jpg" in names and out2.name in names
@@ -431,7 +433,7 @@ def test_export_selected_corrupt_file_summarised(qapp, tmp_path):
     bad.write_bytes(b"not a jpeg at all")
     summaries = _capture_summaries(win)
     dst = tmp_path / "out"
-    win._start_export_selected(
+    win._start_export_batch(
         [str(d / n) for n in ("a.jpg", "bad.jpg", "b.jpg")], _opts(dst)
     )
     assert _wait(lambda: not win._export_running)
@@ -463,7 +465,7 @@ def test_export_selected_concurrency_never_exceeds_eight(qapp, tmp_path, monkeyp
                 state["active"] -= 1
 
     monkeypatch.setattr(exporter, "export", fake_export)
-    win._start_export_selected([str(d / n) for n in sorted(files)], _opts(dst))
+    win._start_export_batch([str(d / n) for n in sorted(files)], _opts(dst))
     assert _wait(lambda: win._export_progress == (12, 12))
     assert _wait(lambda: not win._export_running)
     assert state["max"] <= 8
@@ -486,7 +488,7 @@ def test_export_actions_disabled_during_job(qapp, tmp_path, monkeypatch):
         return Path(opts["dst_dir"]) / Path(src).name
 
     monkeypatch.setattr(exporter, "export", blocking_export)
-    win._start_export_selected([str(d / "a.jpg"), str(d / "b.jpg")], _opts(dst))
+    win._start_export_batch([str(d / "a.jpg"), str(d / "b.jpg")], _opts(dst))
     assert started.wait(10)
     QApplication.processEvents()
     assert not win._act_export.isEnabled()
@@ -517,7 +519,7 @@ def test_export_selected_iterates_list_order_with_progress(qapp, tmp_path, monke
     QApplication.processEvents()
     targets = win._list.selected_paths()
     dst = tmp_path / "out"
-    win._start_export_selected(targets, _opts(dst))
+    win._start_export_batch(targets, _opts(dst))
     assert _wait(lambda: win._export_progress == (4, 4))
     assert _wait(lambda: not win._export_running)
     # iteration follows the active list selection order
@@ -551,7 +553,7 @@ def test_export_live_three_files_metadata_and_orientation_baked(qapp, tmp_path):
     QApplication.processEvents()
     targets = win._list.selected_paths()
     dst = tmp_path / "out"
-    win._start_export_selected(targets, _opts(dst))
+    win._start_export_batch(targets, _opts(dst))
     assert _wait(lambda: win._export_progress == (3, 3)), (
         f"export stalled: progress={win._export_progress} "
         f"history={win._export_progress_history} "

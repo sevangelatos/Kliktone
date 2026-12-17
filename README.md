@@ -46,8 +46,8 @@ with the toolbar, so every path below has exactly one implementation.
      --select`, `dolphin --select`, `caja --select`, bare `nemo`);
      folder-only managers (`thunar`, `pcmanfm`) open the folder; `xdg-open`
      on the folder is the last resort.
-2. **File → Export current…** (`Ctrl+E`) and **File → Export selected…**
-   (`Ctrl+Shift+E`) — dialog: JPEG/HEIC (quality defaults 90/50), optional
+2. **File → Export all…** (`Ctrl+E`, every JPEG in the scanned folder) and
+   **File → Export selected…** (`Ctrl+Shift+E`, the list selection) — dialog: JPEG/HEIC (quality defaults 90/50), optional
    downscale to a largest-side cap (presets Original/6000/4096/2048/1024/
    custom, never upscales), destination folder (remembered; defaults to
    `<photo-dir>/exports/`). The dialog title carries the image count for
@@ -128,7 +128,7 @@ the line.
 | Key | Action |
 | --- | --- |
 | `Ctrl+O` | open folder |
-| `Ctrl+E` | export current |
+| `Ctrl+E` | export all |
 | `Ctrl+Shift+E` | export selected |
 | `Ctrl+Q` | quit |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | undo / redo |
@@ -248,12 +248,12 @@ the classic tag 4198 uses the scene enum below.
 ## Icons
 
 Toolbar glyphs are vendored from **Tabler Icons** (outline style, MIT
-license): 25 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
+license): 21 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
 `contrast-minus`, `shadows-plus`, `shadows-minus`), the two saturation
-rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour) and
-the application icon (`camera-vintage`, a flat-colour stylised 1900s box
-camera, window icon and About box) are hand-drawn for this
-project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
+rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour), the
+export tray glyph (`export`) and the application icon (`camera-vintage`, a
+flat-colour stylised 1900s box camera, window icon and About box) are
+hand-drawn for this project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
 list.
 
 ## Known limitations

@@ -400,6 +400,9 @@ class ImageList(QListWidget):
         return not edits.is_default()
 
     # -- queries ----------------------------------------------------------------
+    def all_paths(self) -> list[str]:
+        return [p for p in (self.path_of(i) for i in range(self.count())) if p]
+
     def selected_paths(self) -> list[str]:
         return [i.data(Qt.UserRole) for i in self.selectedItems()]
 
