@@ -20,7 +20,6 @@ import os
 import shutil
 import subprocess
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +31,7 @@ import pillow_heif
 # the HEIF *saver* needs an explicit registration call.
 pillow_heif.register_heif_opener()
 
+from . import meta
 from .pipeline import Edits, linearise, load_jpeg, render
 from .sidecar import load as load_sidecar
 
@@ -40,12 +40,6 @@ HEIC_DEFAULT_QUALITY = 50
 PRESET_CAPS = {"Original": None, "6000": 6000, "4096": 4096, "2048": 2048, "1024": 1024}
 
 CAPTURE_TAGS = ("DateTimeOriginal", "CreateDate", "DateTime")
-TIME_FORMATS = (
-    "%Y:%m:%d %H:%M:%S%z",
-    "%Y:%m:%d %H:%M:%S.%f%z",
-    "%Y:%m:%d %H:%M:%S",
-    "%Y:%m:%d %H:%M:%S.%f",
-)
 
 
 class ExportError(RuntimeError):
@@ -59,11 +53,14 @@ def exiftool_available() -> bool:
 def capture_time(path: str | Path) -> float | None:
     """Return the capture time from EXIF as an epoch timestamp, or None.
 
-    Adapted from downscale_heic.py (same tag order, same time formats):
-    times with a UTC offset are exact; naive times are interpreted in the
-    local timezone. Subprocess errors propagate - exiftool is required for
-    the metadata copy anyway.
+    Header-only piexif read first; the exiftool pass below stays as the
+    fallback for files piexif cannot parse. Times with a UTC offset are
+    exact; naive times are interpreted in the local timezone. Subprocess
+    errors propagate - exiftool is required for the metadata copy anyway.
     """
+    value = meta.capture_time(path)
+    if value is not None:
+        return value
     out = subprocess.run(
         ["exiftool", "-s", "-s", "-s"]
         + [f"-{t}" for t in CAPTURE_TAGS]
@@ -76,47 +73,40 @@ def capture_time(path: str | Path) -> float | None:
         value = value.strip()
         if not value:
             continue
-        for fmt in TIME_FORMATS:
-            try:
-                return datetime.strptime(value, fmt).timestamp()
-            except ValueError:
-                continue
-        return None
-    return None
-
-
-def _parse_capture_value(raw: str) -> float | None:
-    raw = raw.strip()
-    if not raw:
-        return None
-    for fmt in TIME_FORMATS:
-        try:
-            return datetime.strptime(raw, fmt).timestamp()
-        except ValueError:
-            continue
+        return meta.parse_capture_time(value)
     return None
 
 
 def capture_times_batch(paths) -> list[float | None]:
-    """Capture times for many files in ONE exiftool call (plan decision 23).
+    """Capture times: header-only piexif pass, exiftool for the misses.
 
+    piexif reads the APP1 segment per file without spawning a process, so
+    the common case costs a small file read. Files it cannot parse fall
+    back to ONE exiftool call over just those paths (plan decision 23);
     ``exiftool -j`` emits a JSON array in argument order and echoes the
     given path in SourceFile, so results are matched back by exact source
-    path (basename fallback).
+    path (basename fallback). A missing or failing exiftool leaves the
+    misses as None instead of raising: the list sort tolerates that.
     Returns a list aligned with ``paths``; None where no capture tag is
-    present or unparseable. Used by the list sort, which must never spawn
-    one subprocess per file.
+    present or unparseable.
     """
     paths = [Path(p) for p in paths]
     if not paths:
         return []
-    proc = subprocess.run(
-        ["exiftool", "-j", *[f"-{t}" for t in CAPTURE_TAGS]]
-        + [str(p) for p in paths],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    results = [meta.capture_time(p) for p in paths]
+    misses = [i for i, r in enumerate(results) if r is None]
+    if not misses:
+        return results
+    try:
+        proc = subprocess.run(
+            ["exiftool", "-j", *[f"-{t}" for t in CAPTURE_TAGS]]
+            + [str(paths[i]) for i in misses],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return results
     entries = json.loads(proc.stdout)
     by_source: dict[str, float | None] = {}
     by_name: dict[str, float | None] = {}
@@ -126,7 +116,7 @@ def capture_times_batch(paths) -> list[float | None]:
         for tag in CAPTURE_TAGS:
             raw = entry.get(tag)
             if isinstance(raw, str):
-                value = _parse_capture_value(raw)
+                value = meta.parse_capture_time(raw)
                 if value is not None:
                     break
         by_source[src] = value
@@ -141,7 +131,9 @@ def capture_times_batch(paths) -> list[float | None]:
             return by_source[key]
         return by_name.get(p.name)
 
-    return [lookup(p) for p in paths]
+    for i in misses:
+        results[i] = lookup(paths[i])
+    return results
 
 
 def rendered_array(src: str | Path, edits: Edits) -> np.ndarray:

@@ -37,8 +37,9 @@ with the toolbar, so every path below has exactly one implementation.
 
 1. **File → Open folder…** (`Ctrl+O`) — scans the directory (root only,
    `.jpg`/`.jpeg`, case-insensitive, hidden files skipped). The folder is
-   remembered in QSettings. Sorting defaults to capture time (one batched
-   `exiftool` call; tag-less files last); **View → Sort by filename**
+   remembered in QSettings. Sorting defaults to capture time (header-only
+   piexif reads per file; files piexif cannot parse fall back to one
+   batched `exiftool` call; tag-less files last); **View → Sort by filename**
    (`Ctrl+Shift+S`) switches to natural filename order.
    - **Show in file manager** (File menu, and the list's context menu on
      the clicked row): opens the image's folder in the system file manager
@@ -222,7 +223,11 @@ Memory notes:
 - The open image's full-resolution linear float32 buffer is the largest
   single allocation (≈288 MB for 24 MP); one is held at a time and
   replaced on image switch.
-- Thumbnails keep a 96-image decode LRU.
+- Thumbnails keep a 96-image decode LRU. A thumbnail first tries the
+  JPEG's embedded EXIF thumbnail (header-only piexif read) when its long
+  side is at least `THUMB_PX`, and falls back to the draft-mode full
+  decode otherwise; the stored Orientation tag is read the same header-only
+  way, with the exiftool and PIL paths kept as fallbacks.
 - Auto white balance analyses a proxy frame downsampled to ≤512 px.
 - Hold-to-compare caches one extra proxy-sized pixmap per loaded image.
 - Export-selected runs up to 8 concurrent full-resolution renders; each

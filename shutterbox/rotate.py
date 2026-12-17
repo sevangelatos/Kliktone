@@ -20,6 +20,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import meta
+
 ORIENTATION_TAG = 274
 
 # +90 degrees clockwise / counter-clockwise composition of the four
@@ -34,10 +36,17 @@ class RotateError(RuntimeError):
 
 
 def current_orientation(path: str | Path) -> int:
-    """Stored Orientation value; a file with no tag is treated as 1."""
-    with Image.open(path) as im:
-        value = im.getexif().get(ORIENTATION_TAG)
-    return int(value) if value else 1
+    """Stored Orientation value; a file with no tag is treated as 1.
+
+    Header-only piexif read first; the PIL exif read stays as the fallback
+    for files piexif cannot parse.
+    """
+    value = meta.orientation(path)
+    if value is None:
+        with Image.open(path) as im:
+            value = im.getexif().get(ORIENTATION_TAG)
+        return int(value) if value else 1
+    return value
 
 
 def composed_orientation(path: str | Path, direction: str) -> int:

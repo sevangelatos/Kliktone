@@ -20,10 +20,12 @@ collapse in list mode) and ``all_paths`` then reports the visible rows.
 from __future__ import annotations
 
 from collections import OrderedDict
+import io
 import math
 from pathlib import Path
 
 import numpy as np
+import piexif
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
     QEvent,
@@ -113,8 +115,54 @@ class _Signals(QObject):
         self.cancelled = False  # set at shutdown so jobs skip work and emits
 
 
+_ORIENT_OPS = {
+    2: Image.FLIP_LEFT_RIGHT,
+    3: Image.ROTATE_180,
+    4: Image.FLIP_TOP_BOTTOM,
+    5: Image.TRANSPOSE,
+    6: Image.ROTATE_270,
+    7: Image.TRANSVERSE,
+    8: Image.ROTATE_90,
+}
+
+
+def _qimage_from_rgb(arr: np.ndarray) -> QImage:
+    h, w = arr.shape[:2]
+    return QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+
+
+def embedded_thumbnail(path: Path) -> QImage | None:
+    """The JPEG's embedded EXIF thumbnail, when it is big enough to trust.
+
+    Some cameras write a small JPEG into the EXIF thumbnail IFD; decoding
+    that skips the full-image decode. Only used when its long side is at
+    least THUMB_PX so it is never upscaled, and the Orientation tag is
+    applied so the result matches the draft-mode decode of the same file.
+    Returns None for anything missing, odd or corrupt so the caller falls
+    back to the full decode.
+    """
+    try:
+        exif = piexif.load(str(path))
+        blob = exif.get("thumbnail")
+        if not blob:
+            return None
+        with Image.open(io.BytesIO(blob)) as im:
+            im.load()
+            if max(im.size) < THUMB_PX:
+                return None
+            orient = int(exif.get("0th", {}).get(piexif.ImageIFD.Orientation, 1))
+            op = _ORIENT_OPS.get(orient)
+            if op is not None:
+                im = im.transpose(op)
+            im.thumbnail((THUMB_PX, THUMB_PX))
+            arr = np.array(im.convert("RGB"), dtype=np.uint8)
+        return _qimage_from_rgb(arr)
+    except Exception:
+        return None
+
+
 class _ThumbJob(QRunnable):
-    """Decode one JPEG to a thumbnail QImage (draft mode for speed)."""
+    """Decode one JPEG to a thumbnail QImage (embedded thumb, else draft)."""
 
     def __init__(self, path: Path, epoch: int, signals: _Signals) -> None:
         super().__init__()
@@ -125,17 +173,16 @@ class _ThumbJob(QRunnable):
     def run(self) -> None:
         if self._signals.cancelled:
             return
-        img: QImage | None = None
-        try:
-            with Image.open(self._path) as im:
-                im.draft("RGB", (THUMB_PX * 2, THUMB_PX * 2))
-                im = ImageOps.exif_transpose(im)
-                im.thumbnail((THUMB_PX, THUMB_PX))
-                arr = np.array(im.convert("RGB"), dtype=np.uint8)
-                h, w = arr.shape[:2]
-                img = QImage(arr.data, w, h, 3 * w, QImage.Format_RGB888).copy()
-        except Exception:
-            img = None
+        img = embedded_thumbnail(self._path)
+        if img is None:
+            try:
+                with Image.open(self._path) as im:
+                    im.draft("RGB", (THUMB_PX * 2, THUMB_PX * 2))
+                    im = ImageOps.exif_transpose(im)
+                    im.thumbnail((THUMB_PX, THUMB_PX))
+                    img = _qimage_from_rgb(np.array(im.convert("RGB"), dtype=np.uint8))
+            except Exception:
+                img = None
         try:
             self._signals.thumb.emit(str(self._path), img, self._epoch)
         except RuntimeError:
