@@ -6,8 +6,8 @@ https://tabler.io/icons
 Repository: https://github.com/tabler/tabler-icons
 Copyright (c) Tabler contributors and authors.
 
-21 SVG files vendored verbatim from icons/outline/ (fetched 2026-12-17):
-plus, minus, temperature-minus, temperature-plus, droplet-plus,
+22 SVG files vendored verbatim from icons/outline/ (fetched 2026-12-17):
+plus, minus, temperature, temperature-minus, temperature-plus, droplet-plus,
 droplet-minus, arrow-back-up, arrow-forward-up, refresh, color-picker,
 copy, clipboard, trash, share, folder-open, layout-sidebar, zoom-in,
 zoom-out, rotate, rotate-clockwise, file-download.

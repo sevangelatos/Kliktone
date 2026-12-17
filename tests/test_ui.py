@@ -349,6 +349,7 @@ EXPECTED_SHORTCUTS = {
     "_act_export": ["Ctrl+E"],
     "_act_export_sel": ["Ctrl+Shift+E"],
     "_act_apply_sel": ["Ctrl+Shift+V"],
+    "_act_auto_wb": ["A"],
     "_act_quit": ["Ctrl+Q"],
     "_act_undo": ["Ctrl+Z"],
     "_act_redo": ["Ctrl+Shift+Z", "Ctrl+Y"],

@@ -29,7 +29,7 @@ from PySide6.QtCore import QObject, QPoint, Qt, QThreadPool, QTimer, QRunnable, 
 from PySide6.QtGui import QImage, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
 
-from .pipeline import Edits, linearise, load_jpeg, render
+from .pipeline import DEFAULT_EDITS, Edits, linearise, load_jpeg, render
 
 PROXY_MAX = 1600  # plan caps the proxy at 2048; 1600 keeps sync re-render < 100 ms (Probe 3 budget)
 ZOOM_MIN, ZOOM_MAX = 0.01, 4.0  # plan Rev 5 decision 13: 1%-400%
@@ -131,6 +131,7 @@ class Preview(QGraphicsView):
         self._path: str | None = None
         self._lin_full: np.ndarray | None = None
         self._lin_proxy: np.ndarray | None = None
+        self._compare_pixmap: QPixmap | None = None
         self._full_pixmap: QPixmap | None = None
         self._edits = Edits()
         self._scale = 1.0
@@ -148,6 +149,7 @@ class Preview(QGraphicsView):
         self._path = str(path)
         self._lin_full = None
         self._lin_proxy = None
+        self._compare_pixmap = None
         self._full_pixmap = None
         self._item_proxy.setPixmap(QPixmap())
         self._item_full.setPixmap(QPixmap())
@@ -329,6 +331,35 @@ class Preview(QGraphicsView):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    # -- hold-to-compare (decision 20) ------------------------------------------
+    def analysis_frame(self) -> np.ndarray | None:
+        """sRGB uint8 proxy at default edits, for white-balance analysis."""
+        if self._lin_proxy is None:
+            return None
+        return render(self._lin_proxy, DEFAULT_EDITS)
+
+    def set_compare(self, on: bool) -> bool:
+        """Show the cached default-edits proxy while held; restore on release.
+
+        The default render is computed once per loaded image. Returns False
+        when no proxy exists yet (image still loading).
+        """
+        if on:
+            if self._lin_proxy is None:
+                return False
+            if self._compare_pixmap is None:
+                self._compare_pixmap = _pixmap_from_uint8(
+                    render(self._lin_proxy, DEFAULT_EDITS)
+                )
+            self._item_proxy.setPixmap(self._compare_pixmap)
+            self._show_proxy()
+            return True
+        if self._compare_pixmap is None:
+            return False
+        self._compare_pixmap = None
+        self._render_proxy()
+        return True
 
     # -- picker ------------------------------------------------------------------
     def set_picker(self, on: bool) -> None:

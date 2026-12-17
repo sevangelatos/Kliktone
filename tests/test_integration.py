@@ -670,3 +670,166 @@ def test_export_selected_dialog_title_pluralizes(qapp, monkeypatch):
     QApplication.processEvents()
     win._export_selected()
     assert made[-1]._title == "Export 1 image…"
+
+
+# -- stage 5: auto white balance and hold-to-compare -------------------------------
+def _img_bytes(img) -> bytes:
+    return np.frombuffer(
+        img.constBits(), dtype=np.uint8, count=img.sizeInBytes()
+    ).tobytes()
+
+
+def _gray_window(qapp, value=128):
+    import tempfile
+
+    d = Path(tempfile.mkdtemp())
+    arr = np.full((90, 120, 3), value, np.uint8)
+    Image.fromarray(arr).save(d / "gray.jpg", quality=95)
+    win = MainWindow()
+    win.show()
+    win.open_directory(d)
+    win._list.wait_for_thumbs(30000)
+    win._list.select_row(0)
+    _wait(
+        lambda: win._path is not None
+        and win._preview.analysis_frame() is not None
+    )
+    return win, d
+
+
+def test_auto_wb_one_undo_step_stores_gains_and_reports_kept(qapp):
+    win, d = _window_with(qapp, {"warm.jpg": (200, 150, (255, 80, 60))})
+    win._list.select_row(0)
+    _wait(
+        lambda: win._path is not None
+        and win._preview.analysis_frame() is not None
+    )
+    win._act_auto_wb.trigger()
+    QApplication.processEvents()
+    gains = win._edits.wb_gain
+    assert gains != (1.0, 1.0, 1.0)
+    stack = win._stacks[win._path]
+    assert len(stack._items) == 2  # exactly one undo step
+    assert load_sidecar(d / "warm.jpg")[0].wb_gain == gains
+    assert "pixels kept" in win.statusBar().currentMessage()
+
+
+def test_auto_wb_neutral_frame_yields_identity_gains(qapp):
+    win, d = _gray_window(qapp, 128)
+    win._act_auto_wb.trigger()
+    QApplication.processEvents()
+    assert win._edits.wb_gain == (1.0, 1.0, 1.0)
+    assert "pixels kept" in win.statusBar().currentMessage()
+
+
+def test_auto_wb_no_surviving_pixels_reports_and_changes_nothing(qapp):
+    win, d = _gray_window(qapp, 255)  # everything clipped: nothing survives
+    before = win._edits
+    win._act_auto_wb.trigger()
+    QApplication.processEvents()
+    assert win._edits == before
+    assert len(win._stacks[win._path]._items) == 1  # no undo step
+    assert "no usable pixels" in win.statusBar().currentMessage()
+
+
+def test_space_hold_shows_default_render_and_release_restores(qapp):
+    win, d = _window_with(qapp, {"a.jpg": (200, 150, (255, 80, 60))})
+    win._list.select_row(0)
+    _wait(
+        lambda: win._path is not None
+        and win._preview.analysis_frame() is not None
+    )
+    win._act_ev_plus.trigger()
+    QApplication.processEvents()
+    edited = _img_bytes(win._preview._item_proxy.pixmap().toImage())
+    from shutterbox.preview import _pixmap_from_uint8
+    from shutterbox.pipeline import DEFAULT_EDITS, render
+
+    expected = _img_bytes(
+        _pixmap_from_uint8(render(win._preview._lin_proxy, DEFAULT_EDITS)).toImage()
+    )
+    assert expected != edited  # the test image actually has edits applied
+    win._compare_start()
+    assert win._compare_active
+    held = _img_bytes(win._preview._item_proxy.pixmap().toImage())
+    assert held == expected
+    assert held != edited
+    win._compare_stop()
+    assert not win._compare_active
+    restored = _img_bytes(win._preview._item_proxy.pixmap().toImage())
+    assert restored == edited
+
+
+def test_space_with_toolbar_button_focused_does_not_activate_it(qapp):
+    from PySide6.QtCore import QEvent, QCoreApplication
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QToolButton
+
+    win, d = _window_with(qapp, {"a.jpg": (200, 150, (255, 80, 60))})
+    win._list.select_row(0)
+    _wait(
+        lambda: win._path is not None
+        and win._preview.analysis_frame() is not None
+    )
+    btns = [
+        b
+        for b in win._tb.findChildren(QToolButton)
+        if b.defaultAction() is not None and b.isVisible()
+    ]
+    btn = btns[0]
+    assert btn is not None
+    activated: list = []
+    btn.triggered.connect(lambda: activated.append(btn))
+    win._act_ev_plus.trigger()  # edits differ from the default render
+    QApplication.processEvents()
+    btn.setFocusPolicy(Qt.StrongFocus)
+    btn.setFocus()
+    QApplication.processEvents()
+    assert QApplication.focusWidget() is btn
+
+    def press():
+        QCoreApplication.postEvent(
+            btn, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+        )
+
+    def release():
+        QCoreApplication.postEvent(
+            btn, QKeyEvent(QEvent.KeyRelease, Qt.Key_Space, Qt.NoModifier)
+        )
+
+    press()
+    assert _wait(lambda: win._compare_active)
+    held = _img_bytes(win._preview._item_proxy.pixmap().toImage())
+    release()
+    assert _wait(lambda: not win._compare_active)
+    assert activated == []  # the focused button was never activated
+    assert QApplication.focusWidget() is btn
+    QApplication.processEvents()
+    edited = _img_bytes(win._preview._item_proxy.pixmap().toImage())
+    assert held != edited
+
+
+def test_space_ignored_while_modal_dialog_open(qapp):
+    from PySide6.QtCore import QEvent, QCoreApplication
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QDialog, QPushButton
+
+    win, d = _window_with(qapp, {"a.jpg": (200, 150, (255, 80, 60))})
+    win._list.select_row(0)
+    _wait(
+        lambda: win._path is not None
+        and win._preview.analysis_frame() is not None
+    )
+    dlg = QDialog(win)
+    btn = QPushButton("Browse…", dlg)
+    dlg.open()
+    QApplication.processEvents()
+    assert QApplication.activeModalWidget() is dlg
+    QCoreApplication.postEvent(
+        btn, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    )
+    QApplication.processEvents()
+    assert not win._compare_active  # the dialog, not the compare, owns Space
+    dlg.close()
+    QApplication.processEvents()
+    assert QApplication.activeModalWidget() is None

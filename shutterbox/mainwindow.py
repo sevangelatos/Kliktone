@@ -23,12 +23,14 @@ import numpy as np
 from PySide6.QtCore import QObject, QEvent, QRunnable, QSize, QSettings, Qt, QThreadPool, Signal
 from PySide6.QtGui import QAction, QColor, QPixmap, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -42,6 +44,7 @@ from . import exporter
 from . import icons
 from . import exifinfo
 from . import rotate
+from .auto_wb import auto_wb
 from .exportdialog import ExportDialog
 from .icons import icon
 from .imagelist import sort_by_filename_enabled, SORT_BY_FILENAME_KEY, ImageList
@@ -158,8 +161,12 @@ class MainWindow(QMainWindow):
         self._export_progress_history = []
         self._export_agg = {"targets": [], "results": [], "dispatched": [], "inflight": 0, "next": 0, "total": 0}
         self._export_opts: dict = {}
+        self._compare_active = False
 
         self._build_ui()
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)  # hold-to-compare (decision 20)
         self._refresh_edit_ui()
 
     # -- construction ------------------------------------------------------------
@@ -309,6 +316,10 @@ class MainWindow(QMainWindow):
             "plus", "Shadows +10 (Alt+Down)", lambda: self._step_shadows(1)
         )
         self._act_s_plus.setShortcut("Alt+Down")
+        self._act_auto_wb = self._action(
+            "temperature", "Auto white balance (A)", self._apply_auto_wb
+        )
+        self._act_auto_wb.setShortcut("A")
         for act in (self._act_c_minus, self._act_c_plus, self._act_s_minus, self._act_s_plus):
             tb.addAction(act)
         tb.addWidget(self._gap())
@@ -398,6 +409,7 @@ class MainWindow(QMainWindow):
                 self._act_c_plus,
                 self._act_s_minus,
                 self._act_s_plus,
+                self._act_auto_wb,
             ]
         )
         m_view = menubar.addMenu("&View")
@@ -414,6 +426,17 @@ class MainWindow(QMainWindow):
 
         esc = QShortcut(QKeySequence(Qt.Key_Escape), self)
         esc.activated.connect(self._cancel_picker)
+
+        # decision 20: Space holds the unedited proxy render; the
+        # ShortcutOverride in eventFilter keeps a focused button from
+        # eating the key, and toolbar activation releases focus.
+        space = QShortcut(QKeySequence(Qt.Key_Space), self)
+        space.setContext(Qt.ApplicationShortcut)
+        space.activated.connect(self._compare_start)
+
+        for act in tb.actions():
+            if act is not None:
+                act.triggered.connect(self._release_toolbar_focus)
 
         self._lbl_num = QLabel("–/–")
         self._lbl_info = QLabel("")
@@ -543,6 +566,7 @@ class MainWindow(QMainWindow):
             self.open_image(paths[0])
 
     def open_image(self, path: str) -> None:
+        self._compare_stop()
         self._path = path
         edits, warn = load_sidecar(path)
         if warn:
@@ -737,6 +761,75 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             self._count_message(ok, len(targets), "applied edits to"), 6000
         )
+
+    # -- auto white balance and hold-to-compare --------------------------------
+    def _apply_auto_wb(self) -> None:
+        if self._path is None:
+            return
+        frame = self._preview.analysis_frame()
+        if frame is None:
+            self.statusBar().showMessage(
+                "auto white balance: image still loading", 5000
+            )
+            return
+        gains, kept = auto_wb(frame)
+        if gains is None:
+            self.statusBar().showMessage(
+                "auto white balance: no usable pixels in this frame", 8000
+            )
+            return
+        self._commit(
+            dataclasses.replace(
+                self._edits,
+                wb_gain=(float(gains[0]), float(gains[1]), float(gains[2])),
+            )
+        )
+        self.statusBar().showMessage(f"auto white balance: {kept} pixels kept", 8000)
+
+    def _compare_start(self) -> None:
+        if self._compare_active or self._path is None:
+            return
+        if self._preview.set_compare(True):
+            self._compare_active = True
+
+    def _compare_stop(self) -> None:
+        if not self._compare_active:
+            return
+        self._compare_active = False
+        self._preview.set_compare(False)
+
+    def _release_toolbar_focus(self) -> None:
+        """Decision 20: a toolbar button must not keep focus after activation,
+        or the next Space would re-activate it instead of comparing."""
+        fw = QApplication.focusWidget()
+        if fw is not None and self._tb.isAncestorOf(fw):
+            self._preview.setFocus(Qt.OtherFocusReason)
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if event.type() in (
+            QEvent.ShortcutOverride,
+            QEvent.KeyPress,
+            QEvent.KeyRelease,
+        ) and event.key() == Qt.Key_Space:
+            if QApplication.activeModalWidget() is not None:
+                return super().eventFilter(obj, event)  # the dialog owns Space
+            if event.type() == QEvent.ShortcutOverride:
+                fw = QApplication.focusWidget()
+                if not isinstance(fw, (QLineEdit, QAbstractSpinBox)):
+                    event.accept()  # the compare shortcut owns the key press
+            elif event.type() == QEvent.KeyPress:
+                fw = QApplication.focusWidget()
+                if isinstance(fw, (QLineEdit, QAbstractSpinBox)):
+                    return False  # the widget types a space
+                # the ApplicationShortcut above is the primary path on a real
+                # platform; this branch also covers synthetic key events. Not
+                # consumed: the shortcut map sees the event too and
+                # _compare_start is idempotent.
+                self._compare_start()
+            elif self._compare_active:
+                self._compare_stop()
+                return True
+        return super().eventFilter(obj, event)
 
     # -- picker ----------------------------------------------------------------------------
     def _toggle_picker(self) -> None:
