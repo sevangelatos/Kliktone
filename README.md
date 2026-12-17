@@ -82,8 +82,8 @@ with the toolbar, so every path below has exactly one implementation.
    - **Delete** moves each selected JPEG *and its sidecar* to the
      freedesktop trash (`~/.local/share/Trash`); HEIC siblings are never
      touched.
-4. **Adjust menu** — exposure ±⅓ EV, temperature ±200 K steps on the 250 K
-   grid, tint ±10, contrast ±10, shadows ±10, saturation ±10, and
+4. **Adjust menu** — exposure ±⅓ EV, temperature ±250 K steps on the 250 K
+   grid, tint ±10, contrast ±5, shadows ±10, saturation ±10, and
    **Auto white balance**
    (`A`): analyses the default-edits proxy frame (saturation-filtered,
    most-neutral subset), stores the gains as one undo step, and reports the
@@ -141,9 +141,9 @@ the line.
 | `P` | toggle picker |
 | `Esc` | cancel picker |
 | `-` / `=` | exposure − / + ⅓ EV |
-| `,` / `.` | temperature − / + 200 K |
+| `,` / `.` | temperature − / + 250 K |
 | `[` / `]` | tint − / + 10 |
-| `;` / `'` | contrast − / + 10 |
+| `;` / `'` | contrast − / + 5 |
 | `Alt+Up` / `Alt+Down` | shadows − / + 10 |
 | `s` / `Shift+S` | saturation − / + 10 |
 | `Left` / `Right` | previous / next image |
@@ -229,11 +229,12 @@ the classic tag 4198 uses the scene enum below.
 | `K_DEFAULT` | 5500 K | default temperature, exactly on grid |
 | `TINT_MIN, TINT_MAX, TINT_STEP` | −150, 150, 10 | tint range / step (>0 magenta) |
 | `TINT_GREEN_SCALE` | 0.002 | green gain per tint unit |
-| `CONTRAST_SLOPE_MAX` | 0.5 | S-curve slope parameter at strength 100 |
+| `CONTRAST_SLOPE_MAX` | 3.0 | S-curve slope parameter at strength 100 |
 | `SHADOWS_MASK_EXP` | 2 | darks mask exponent |
 | `SHADOWS_GAIN_MAX` | 1.0 | max lift at pure darks, strength 100 |
 | `TONE_LUT_SIZE` | 4096 | tone-curve LUT resolution |
-| `CONTRAST_STEP, SHADOWS_STEP, SATURATION_STEP` | 10 | slider / key step |
+| `CONTRAST_STEP` | 5 | contrast slider / key step |
+| `SHADOWS_STEP, SATURATION_STEP` | 10 | shadows / saturation slider / key step |
 | `STRENGTH_MIN, STRENGTH_MAX` | −100, 100 | contrast / shadows / saturation range |
 | `PROXY_MAX` | 1600 px | proxy long edge (plan ceiling 2048) |
 | `ZOOM_MIN, ZOOM_MAX` | 0.01, 4.0 | zoom range |

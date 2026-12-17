@@ -330,11 +330,11 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
 
         self._act_c_minus = self._action(
-            "contrast-minus", "Contrast −10 (;)", lambda: self._step_contrast(-1)
+            "contrast-minus", "Contrast −5 (;)", lambda: self._step_contrast(-1)
         )
         self._act_c_minus.setShortcut(";")
         self._act_c_plus = self._action(
-            "contrast-plus", "Contrast +10 (')", lambda: self._step_contrast(1)
+            "contrast-plus", "Contrast +5 (')", lambda: self._step_contrast(1)
         )
         self._act_c_plus.setShortcut("'")
         self._act_s_minus = self._action(
