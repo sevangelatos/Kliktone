@@ -40,6 +40,12 @@ with the toolbar, so every path below has exactly one implementation.
    remembered in QSettings. Sorting defaults to capture time (one batched
    `exiftool` call; tag-less files last); **View → Sort by filename**
    (`Ctrl+Shift+S`) switches to natural filename order.
+   - **Show in file manager** (File menu, and the list's context menu on
+     the clicked row): opens the image's folder in the system file manager
+     and highlights the file where the manager supports it (`nautilus
+     --select`, `dolphin --select`, `caja --select`, bare `nemo`);
+     folder-only managers (`thunar`, `pcmanfm`) open the folder; `xdg-open`
+     on the folder is the last resort.
 2. **File → Export current…** (`Ctrl+E`) and **File → Export selected…**
    (`Ctrl+Shift+E`) — dialog: JPEG/HEIC (quality defaults 90/50), optional
    downscale to a largest-side cap (presets Original/6000/4096/2048/1024/

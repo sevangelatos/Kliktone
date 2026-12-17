@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import exporter
+from . import filemgr
 from . import icons
 from . import exifinfo
 from . import rotate
@@ -381,12 +382,16 @@ class MainWindow(QMainWindow):
         self._act_quit.setShortcut("Ctrl+Q")
         self._act_quit.triggered.connect(self.close)
 
+        # menu-only action: no toolbar slot, no global shortcut
+        self._act_reveal = QAction("Show in file manager", self)
+        self._act_reveal.triggered.connect(self._reveal_current)
+
         self._act_about = QAction("About", self)
         self._act_about.triggered.connect(self._about)
 
         menubar = self.menuBar()
         m_file = menubar.addMenu("&File")
-        m_file.addActions([self._act_open, self._act_export, self._act_export_sel])
+        m_file.addActions([self._act_open, self._act_reveal, self._act_export, self._act_export_sel])
         m_file.addSeparator()
         m_file.addAction(self._act_quit)
         m_edit = menubar.addMenu("&Edit")
@@ -564,7 +569,10 @@ class MainWindow(QMainWindow):
         self._zoom_label.setText(f"{round(scale * 100)}%")
 
     def _list_context_menu(self, pos) -> None:
-        item = self._list.itemAt(pos)
+        menu = self._build_list_menu(self._list.itemAt(pos))
+        menu.exec(self._list.viewport().mapToGlobal(pos))
+
+    def _build_list_menu(self, item) -> QMenu:
         if item is not None and not item.isSelected():
             self._list.clearSelection()
             item.setSelected(True)
@@ -579,7 +587,25 @@ class MainWindow(QMainWindow):
         act_apply = menu.addAction("Apply edits to selected…")
         act_apply.setEnabled(self._path is not None)
         act_apply.triggered.connect(self._apply_to_selected)
-        menu.exec(self._list.viewport().mapToGlobal(pos))
+        act_reveal = menu.addAction(icon("folder-open"), "Show in file manager")
+        act_reveal.setEnabled(item is not None)
+        if item is not None:
+            act_reveal.triggered.connect(
+                lambda _=False, p=item.data(Qt.ItemDataRole.UserRole): self._reveal_path(p)
+            )
+        return menu
+
+    def _reveal_current(self) -> None:
+        self._reveal_path(self._path)
+
+    def _reveal_path(self, path) -> None:
+        if path is None:
+            self.statusBar().showMessage("no image to show in the file manager", 4000)
+            return
+        try:
+            filemgr.reveal(path)
+        except filemgr.RevealError as exc:
+            self.statusBar().showMessage(str(exc), 8000)
 
     # -- image lifecycle ---------------------------------------------------------------
     def _selection_changed(self) -> None:

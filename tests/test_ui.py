@@ -363,7 +363,7 @@ EXPECTED_SHORTCUTS = {
     "_act_rot_left": ["Ctrl+Left"],
     "_act_rot_right": ["Ctrl+Right"],
 }
-NO_SHORTCUT = {"_act_about"}
+NO_SHORTCUT = {"_act_about", "_act_reveal"}
 # the approved menu tree carries no picker entry; it is toolbar-only
 TOOLBAR_ONLY = {"_act_picker"}
 
