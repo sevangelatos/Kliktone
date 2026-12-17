@@ -932,11 +932,13 @@ class MainWindow(QMainWindow):
         failed = 0
         for target in targets:
             stack = self._stacks.get(target)
-            edits_t, fav_t, _warn = load_full(target)
             if stack is None:
+                edits_t, fav_t, _warn = load_full(target)
                 stack = UndoStack()
                 stack.seed(edits_t)
                 self._stacks[target] = stack
+            else:
+                fav_t = target in self._list._favorite
             stack.push(edits)
             try:
                 save_sidecar(target, stack.current, fav_t)
