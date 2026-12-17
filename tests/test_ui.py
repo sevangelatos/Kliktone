@@ -729,6 +729,17 @@ def test_readout_labels_signed_and_fixed_width(qapp, tmp_path):
     assert win._lbl_tint.text() == "+150"
 
 
+def test_app_icon_and_about_pixmap(qapp):
+    win = MainWindow()
+    try:
+        assert not win.windowIcon().isNull()
+        pm = win.windowIcon().pixmap(64, 64)
+        assert not pm.isNull() and pm.width() == 64
+        assert not win._about_box().iconPixmap().isNull()
+    finally:
+        win.close()
+
+
 def test_saturation_label_fixed_width(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     assert win._lbl_sat.text() == "0"

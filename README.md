@@ -246,10 +246,11 @@ the classic tag 4198 uses the scene enum below.
 ## Icons
 
 Toolbar glyphs are vendored from **Tabler Icons** (outline style, MIT
-license): 24 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
-`contrast-minus`, `shadows-plus`, `shadows-minus`) and the two saturation
-rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour) are
-hand-drawn for this
+license): 25 SVGs. The four contrast/shadows ± glyphs (`contrast-plus`,
+`contrast-minus`, `shadows-plus`, `shadows-minus`), the two saturation
+rainbow rings (`saturation-plus`, `saturation-minus`, fixed colour) and
+the application icon (`camera-vintage`, a monochrome line-art 1900s box
+camera, window icon and About box) are hand-drawn for this
 project. See `shutterbox/icons/ATTRIBUTION` for the full notice and file
 list.
 

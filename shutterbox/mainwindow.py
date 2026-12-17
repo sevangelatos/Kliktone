@@ -175,6 +175,7 @@ class MainWindow(QMainWindow):
         self._export_opts: dict = {}
         self._compare_active = False
         self._compare_hooked = False
+        self.setWindowIcon(icon("camera-vintage"))
 
         self._build_ui()
         app = QApplication.instance()
@@ -707,14 +708,20 @@ class MainWindow(QMainWindow):
         if self._scan_dir is not None:
             self._list.reapply_sort()
 
+    def _about_box(self) -> QMessageBox:
+        msg = QMessageBox(self)
+        msg.setWindowTitle("About Shutterbox")
+        msg.setIconPixmap(icon("camera-vintage").pixmap(64, 64))
+        msg.setText(
+            "Shutterbox — cull and edit JPEG libraries.\n"
+            "Edits are stored as v2 sidecars next to each JPEG."
+        )
+        msg.setStandardButtons(QMessageBox.StandardButton.Close)
+        return msg
+
     def _about(self) -> None:
         self._before_modal()
-        QMessageBox.about(
-            self,
-            "About Shutterbox",
-            "Shutterbox — cull and edit JPEG libraries.\n"
-            "Edits are stored as v2 sidecars next to each JPEG.",
-        )
+        self._about_box().exec()
 
     def _update_number(self) -> None:
         n = self._list.count()
