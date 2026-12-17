@@ -911,6 +911,8 @@ class MainWindow(QMainWindow):
                 self._compare_start()
                 return self._compare_active
             elif self._compare_active:
+                if event.isAutoRepeat():
+                    return True  # one press and one release per hold
                 self._compare_stop()
                 return True
         return super().eventFilter(obj, event)
