@@ -432,7 +432,9 @@ class Preview(QGraphicsView):
         )
 
     # -- zoom / pan -------------------------------------------------------------
-    def _apply_scale(self, scale: float, fixed_view: QPoint | None = None) -> None:
+    def _apply_scale(
+        self, scale: float, fixed_view: QPoint | None = None, demand_full: bool = True
+    ) -> None:
         if fixed_view is not None:
             scene_pos = self.mapToScene(fixed_view)
             self._scale = scale
@@ -454,7 +456,7 @@ class Preview(QGraphicsView):
         if abs(scale - 1.0) < 1e-9:  # integer-pan snapping at 1:1
             self.horizontalScrollBar().setValue(int(round(self.horizontalScrollBar().value())))
             self.verticalScrollBar().setValue(int(round(self.verticalScrollBar().value())))
-        if self._scale > self._proxy_scale + 1e-6:
+        if demand_full and self._scale > self._proxy_scale + 1e-6:
             self._maybe_request_full(debounce=False)  # past proxy detail: full res now
         elif self._scale < 0.1 * self._proxy_scale:
             # evict full-res buffer when zoomed way out to reduce memory pressure
@@ -471,7 +473,9 @@ class Preview(QGraphicsView):
         if vp.width() <= 0 or vp.height() <= 0:
             return
         scale = min(vp.width() / rect.width(), vp.height() / rect.height())
-        self._apply_scale(scale, vp.rect().center())  # fit exempt from the floor
+        # fit is exempt from the zoom floor and from the demand rule: fit zoom
+        # never pays for the full-res render (Rev 6 decision 5)
+        self._apply_scale(scale, vp.rect().center(), demand_full=False)
 
     def set_zoom_100(self) -> None:
         self._apply_scale(1.0, self.viewport().rect().center())
