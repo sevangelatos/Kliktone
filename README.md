@@ -5,7 +5,12 @@ Shutterbox is a fast, simple editor for JPEG photos. It is **non-destructive**, 
 ## Getting Started
 
 ### Setup
-You need Python 3.12+ and [uv](https://docs.astral.sh/uv/). You also need `exiftool` installed on your system for exporting photos.
+You need Python 3.12+ and [uv](https://docs.astral.sh/uv/). Exporting and
+rotating photos needs `exiftool`: if it is not installed on your system,
+Shutterbox falls back to the vendored copy in `third_party/exiftool` (the
+[ExifTool Windows package](https://exiftool.org/install.html), extracted so
+that `third_party/exiftool/exiftool.exe` exists — that directory is
+gitignored, so fetch it once per checkout).
 
 ```sh
 uv sync
@@ -85,3 +90,22 @@ When you are ready to save your work:
 - **Supported Formats**: Shutterbox opens **JPEG** files. It can export to **JPEG** and **HEIC**.
 - **Where are my edits?**: Every edit is saved in a `.json` file with the same name as your photo. If you move the photo, move the `.json` file with it to keep your edits.
 - **Rotation**: Rotating a photo changes the "Orientation" tag in the file's metadata. This is a standard way to rotate images without changing the actual pixels.
+
+## Building the Windows executable
+
+The repo produces a standalone Windows build with
+[PyInstaller](https://pyinstaller.org/):
+
+```sh
+uv sync --group dev
+uv run pyinstaller --noconfirm Shutterbox.spec   # or: pwsh -File tools/build_exe.ps1
+```
+
+The result is `dist/Shutterbox/Shutterbox.exe`. It is a folder rather than a
+single packed file on purpose: Qt and the Python runtime are large, and a
+onefile build would re-extract its whole payload to a temp directory on every
+launch. The ExifTool distribution is bundled into
+`_internal/third_party/exiftool` and put on PATH at startup by
+`shutterbox/runtime.py`, so the built app needs nothing installed on the
+target machine. Building it, on the other hand, expects `third_party/exiftool`
+to be present (see Setup above).

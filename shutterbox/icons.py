@@ -11,6 +11,7 @@ cached QIcons keep the palette they were built with.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRect, QRectF, QSize, Qt
@@ -18,7 +19,25 @@ from PySide6.QtGui import QIcon, QIconEngine, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 from PySide6.QtSvg import QSvgRenderer
 
-_ICON_DIR = Path(__file__).parent / "icons"
+def _resolve_icon_dir() -> Path:
+    """Directory holding the vendored SVG glyphs.
+
+    In a development checkout the glyphs sit beside this module. PyInstaller
+    packs the ``shutterbox`` package into its archive, so in a frozen build the
+    data may live under ``sys._MEIPASS`` instead of beside ``__file__``.
+    """
+    beside = Path(__file__).resolve().parent / "icons"
+    if beside.is_dir():
+        return beside
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "shutterbox" / "icons"
+        if bundled.is_dir():
+            return bundled
+    return beside
+
+
+_ICON_DIR = _resolve_icon_dir()
 _CACHE: dict[str, QIcon] = {}
 
 

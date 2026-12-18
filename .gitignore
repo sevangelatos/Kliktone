@@ -2,3 +2,18 @@
 __pycache__/
 *.pyc
 .screenshots/
+.vscode/
+
+# Vendored ExifTool distribution (downloaded per README, not committed)
+# and PyInstaller build artifacts.
+third_party/
+build/
+dist/
+
+# Test-run scratch directories. The suite builds temporary image workspaces
+# via tempfile.mkdtemp(); when the system temp resolves to the working
+# directory (as in some sandboxes) they land in the repo root instead.
+/pytest-of-*/
+/tmp*/
+/shutterbox-grad-*/
+/shutterbox-win-*/

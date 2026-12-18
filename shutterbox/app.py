@@ -13,7 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import exporter
+from . import exporter, runtime
 from .mainwindow import LAST_DIR_KEY, MainWindow
 
 APP_NAME = "Shutterbox"
@@ -21,6 +21,8 @@ APP_NAME = "Shutterbox"
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    # Make a bundled exiftool visible before anything checks for it.
+    runtime.prepare()
     app = QApplication.instance() or QApplication([sys.argv[0], *argv])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)
@@ -32,8 +34,8 @@ def main(argv: list[str] | None = None) -> int:
         QMessageBox.warning(
             win,
             "exiftool missing",
-            "exiftool was not found on PATH: export will be unavailable "
-            "until it is installed.",
+            "exiftool was not found on PATH: export and rotation will be "
+            "unavailable until it is installed.",
         )
 
     directory = argv[0] if argv else ""
