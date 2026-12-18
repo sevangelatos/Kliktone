@@ -1,42 +1,44 @@
 # Windows compatibility goals
 
-Tracked plan for the remaining Windows work in this session. Goal boxes
-are checked as they land; findings and follow-ups are recorded as they
-are established.
+Tracked plan for the remaining Windows work in this session. All goals
+are complete; the unchecked items below are deliberate follow-ups, not
+this session's goals.
 
-## Goal 1 — Stop console flashes when exiftool spawns
+## Goal 1 — Stop console flashes when exiftool spawns  [x]
 
-- [ ] Root cause: every `subprocess.run` of the vendored exiftool inherits
+- [x] Root cause: every `subprocess.run` of the vendored exiftool inherits
       the parent console, so each spawn flashes a cmd window on Windows.
-- [ ] Add `runtime.no_window()` (`CREATE_NO_WINDOW` on win32, no-op elsewhere).
-- [ ] Apply it to all four exiftool sites: `exporter.capture_time`,
+- [x] Added `runtime.no_window()` (`CREATE_NO_WINDOW` on win32, no-op elsewhere).
+- [x] Applied it to all four exiftool sites: `exporter.capture_time`,
       `exporter.capture_times_batch`, `exporter._metadata_pass`,
       `rotate.rotate_file`.
-- [ ] Decode child stdout as UTF-8 with `errors="replace"` (exiftool emits
+- [x] Decode child stdout as UTF-8 with `errors="replace"` (exiftool emits
       UTF-8; the cp1252 console default mangles non-ASCII output).
-- [ ] Regression tests in `tests/test_wincompat.py`.
+- [x] Regression tests in `tests/test_wincompat.py`.
 
-## Goal 2 — Review and fix other Windows breakage
+## Goal 2 — Review and fix other Windows breakage  [x]
 
 ### Fix
 
-- [ ] **Non-ASCII path reads fail**: the ANSI exiftool 13.69 build mangles
+- [x] **Non-ASCII path reads fail**: the ANSI exiftool 13.69 build mangles
       non-codepage path arguments through the system codepage (rc 1,
-      "No matching files"). Resolve 8.3 short names via
-      `GetShortPathNameW` (`runtime.short_path`) for reads only, gated to
-      names that actually escape the codepage.
-- [ ] **Write-path safety**: short paths destroy files on writes
+      "No matching files"). `runtime.short_path()` resolves 8.3 short
+      names via `GetShortPathNameW` for reads only, gated to names that
+      actually escape the codepage.
+- [x] **Write-path safety**: short paths destroy files on writes
       (`-overwrite_original` on a short name replaces the original).
-      `rotate.rotate_file` and `_metadata_pass` must never shorten the
-      write target; non-ASCII writes fail cleanly with a hint
+      `rotate.rotate_file` and `_metadata_pass` never shorten the write
+      target; non-ASCII writes fail cleanly with a hint
       (`runtime.path_problem`).
-- [ ] **Capture-time misattribution**: exiftool echoes SourceFile with
-      forward slashes / short names, so exact matching never hits on
-      Windows and the basename fallback can misattribute times for
-      duplicate basenames. Normalise keys (`runtime.match_key`) and add a
-      basename-uniqueness guard.
+- [x] **Capture-time misattribution**: exiftool echoes SourceFile with
+      forward slashes / short names, so exact matching never hit on
+      Windows and the basename fallback could misattribute times for
+      duplicate basenames. Fixed with `runtime.match_key()` normalisation
+      plus a basename-uniqueness guard; regression tests
+      `test_capture_times_batch_reads_codepage_escape_name` and
+      `test_capture_times_batch_duplicate_basenames`.
 
-### Report only (no code change this session)
+### Report only (no code change this session — follow-ups)
 
 - `trash.py` is Linux-only (`gio trash`); Delete on Windows silently falls
   back to a fake `~/.local/share/Trash` folder instead of the Recycle Bin.
@@ -49,14 +51,34 @@ are established.
 
 ### Test-suite flakiness investigation
 
-- [ ] Determine whether the full-suite `test_ui.py` failures are caused by
-      these changes or pre-existing.
+- [x] Determined whether the full-suite `test_ui.py` failures are caused
+      by these changes or pre-existing: **pre-existing**. Evidence: the
+      baseline (stashed source) fails the same UI tests (e.g.
+      `test_delete_selects_successor_without_wrap`); instrumented runs
+      show every exiftool key-fetch completes in 0.23–0.32 s with no
+      hangs; a 10-minute hang reproduced with exiftool fully disabled;
+      probes exonerate CREATE_NO_WINDOW and locale calls; `test_ui.py`
+      alone fails on the clean tree. The races live in the tests:
+      `_window3` never waits for the preview pixmap to render, the
+      refresh test unlinks `b.jpg` while its own rescan key-fetch may
+      still be reading it, and the global QThreadPool has only 2 threads
+      on this machine, so preview decode jobs starve behind key-fetch
+      jobs (`_wait` 10 s timeouts rotate among victims).
+- [ ] Follow-up: harden `test_ui.py` waits (render wait in `_window3`;
+      key-fetch settle before unlink) and/or raise the global pool size.
 
-## Goal 3 — SmartScreen "unrecognized app" answer
+## Goal 3 — SmartScreen "unrecognized app" answer  [x]
 
-- [ ] Write up the workaround and the real fix (code signing).
+- [x] Written up: no in-app fix exists — SmartScreen keys off file hash,
+      certificate reputation, and Mark-of-the-Web. Workarounds:
+      right-click → Properties → **Unblock** (or `Unblock-File`), or
+      "More info → Run anyway"; unblock the zip before extracting when
+      distributed zipped. Real fix: **code signing** — an EV cert earns
+      instant reputation, OV/Azure Trusted Signing builds over time, and
+      self-signing does not satisfy SmartScreen. Onedir packaging (already
+      used) reduces AV false positives.
 
-## Findings so far
+## Findings
 
 - Empirically verified with the vendored exiftool 13.69 (ANSI build):
   non-ASCII path arguments fail reads (rc 1, "No matching files"); 8.3
@@ -65,6 +87,14 @@ are established.
   reads degrade gracefully.
 - `tests/test_ui.py` cannot run standalone (preview tests fail on the
   clean tree) and the full suite shows rotating UI failures on **both**
-  the baseline and the modified tree — pre-existing timing races
-  (unguarded pixmap reads, unlink racing its own key-fetch, a 2-thread
-  global QThreadPool), not caused by these changes.
+  the baseline and the modified tree — pre-existing timing races, not
+  regressions from these changes.
+
+## Results
+
+- `tests/test_wincompat.py`: 11 passed, 3 skipped (non-Windows sides), 1.1 s.
+- `tests/test_meta.py`: passes (real-exiftool gating intact).
+- Full suite on the committed tree: **194 passed, 11 skipped, 0 failed**
+  (205 collected, 50.7 s). Occasional `test_ui.py` timing-race failures
+  can still occur; they reproduce on the baseline tree too and are
+  tracked as the follow-up above.
