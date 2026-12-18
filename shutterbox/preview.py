@@ -455,6 +455,11 @@ class Preview(QGraphicsView):
             )
         if self._scale > self._proxy_scale + 1e-6:
             self._maybe_request_full(debounce=False)  # past proxy detail: full res now
+        elif self._scale < 0.1 * self._proxy_scale:
+            # evict full-res buffer when zoomed way out to reduce memory pressure
+            self._lin_full = None
+            self._full_pixmap = None
+            self._full_rendered = None
         self.zoom_changed.emit(scale)
 
     def fit_view(self) -> None:
