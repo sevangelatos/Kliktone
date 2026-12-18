@@ -1,0 +1,54 @@
+# Cross-platform line-ending policy for Shutterbox.
+#
+# Goal: identical checkout on Linux and Windows, no CRLF churn.
+#   * text=auto  -> Git stores text files with LF in the repository.
+#   * eol=lf     -> Working tree is checked out with LF on every platform,
+#                   so Linux and Windows see byte-identical files.
+# This overrides any core.autocrlf setting, so the repo behaves the same
+# everywhere regardless of the developer's global Git config.
+
+# Default: treat everything as text, normalize to LF.
+* text=auto eol=lf
+
+# Explicitly text (already covered by text=auto, listed for clarity):
+*.py    text
+*.sh    text
+*.md    text
+*.toml  text
+*.svg   text
+*.lock  text
+
+# Windows-style batch files would need CRLF; none exist here, but guard anyway.
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# Binary files: never touch line endings, never diff.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.webp  binary
+*.heic  binary
+*.heif  binary
+*.gif   binary
+*.bmp   binary
+*.tif   binary
+*.tiff  binary
+*.ico   binary
+*.pdf   binary
+*.zip   binary
+*.gz    binary
+*.tar   binary
+*.7z    binary
+*.bz2   binary
+*.xz    binary
+*.ttf   binary
+*.otf   binary
+*.woff  binary
+*.woff2 binary
+*.eot   binary
+*.dll   binary
+*.so    binary
+*.dylib binary
+*.exe   binary
+*.bin   binary
+*.dat   binary
