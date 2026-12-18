@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +75,7 @@ def test_rotate_failure_leaves_file_untouched(tmp_path, monkeypatch):
     assert p.read_bytes() == before
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not enforce read-only directories via chmod")
 def test_rotate_readonly_dir_fails(tmp_path):
     p = _jpeg(tmp_path / "ro.jpg")
     before = p.read_bytes()

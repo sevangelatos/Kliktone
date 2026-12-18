@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -107,6 +108,7 @@ def test_missing_exiftool_aborts_cleanly(tmp_path, monkeypatch):
     assert list(tmp_path.glob("out*")) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not enforce read-only directories via chmod")
 def test_unwritable_destination(tmp_path):
     src = _src_jpeg(tmp_path / "a.jpg")
     dst = tmp_path / "ro"

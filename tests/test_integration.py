@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -275,6 +276,7 @@ def test_corrupt_sidecar_warns_and_still_edits(qapp):
     assert edits.exposure_ev == pytest.approx(1.0 / 3.0)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not enforce read-only directories via chmod")
 def test_delete_backend_disabled_deletes_nothing(qapp):
     import tempfile
 
