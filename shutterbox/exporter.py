@@ -32,6 +32,7 @@ import pillow_heif
 pillow_heif.register_heif_opener()
 
 from . import meta
+from . import runtime
 from .pipeline import Edits, linearise, load_jpeg, render
 from .sidecar import load as load_sidecar
 
@@ -64,10 +65,13 @@ def capture_time(path: str | Path) -> float | None:
     out = subprocess.run(
         ["exiftool", "-s", "-s", "-s"]
         + [f"-{t}" for t in CAPTURE_TAGS]
-        + [str(path)],
+        + [runtime.short_path(path)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
+        **runtime.no_window(),
     ).stdout.splitlines()
     for value in out:
         value = value.strip()
@@ -85,8 +89,11 @@ def capture_times_batch(paths) -> list[float | None]:
     back to ONE exiftool call over just those paths (plan decision 23);
     ``exiftool -j`` emits a JSON array in argument order and echoes the
     given path in SourceFile, so results are matched back by exact source
-    path (basename fallback). A missing or failing exiftool leaves the
-    misses as None instead of raising: the list sort tolerates that.
+    path (separator-normalised; basename fallback). Paths are passed as
+    8.3 short names on Windows where the long name escapes the system
+    code page (runtime.short_path - reads only). A missing or failing
+    exiftool leaves the misses as None instead of raising: the list sort
+    tolerates that.
     Returns a list aligned with ``paths``; None where no capture tag is
     present or unparseable.
     """
@@ -100,10 +107,13 @@ def capture_times_batch(paths) -> list[float | None]:
     try:
         proc = subprocess.run(
             ["exiftool", "-j", *[f"-{t}" for t in CAPTURE_TAGS]]
-            + [str(paths[i]) for i in misses],
+            + [runtime.short_path(paths[i]) for i in misses],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
+            **runtime.no_window(),
         )
     except (OSError, subprocess.SubprocessError):
         return results
@@ -119,17 +129,30 @@ def capture_times_batch(paths) -> list[float | None]:
                 value = meta.parse_capture_time(raw)
                 if value is not None:
                     break
-        by_source[src] = value
+        by_source[runtime.match_key(src)] = value
         by_name.setdefault(Path(src).name, value)
 
+    # The basename fallback can only disambiguate a basename that is
+    # unique among the requested paths; for duplicates the SourceFile
+    # echo is the only reliable key, so let ambiguous names fall through
+    # to None instead of guessing (a misattributed capture time is worse
+    # than a missing one).
+    name_counts: dict[str, int] = {}
+    for p in paths:
+        name_counts[p.name] = name_counts.get(p.name, 0) + 1
+
     def lookup(p: Path) -> float | None:
-        # exiftool echoes the argument verbatim in SourceFile, so exact
-        # matching survives duplicate basenames; the basename map is a
-        # fallback for paths exiftool normalises differently.
-        key = str(p)
+        # exiftool echoes the argument in SourceFile (on Windows that is
+        # the 8.3 short name we passed, with forward slashes), so match
+        # the normalised path first; the basename map stays a fallback
+        # for paths exiftool normalises differently.
+        key = runtime.match_key(str(p))
         if key in by_source:
             return by_source[key]
-        return by_name.get(p.name)
+        short = runtime.match_key(runtime.short_path(p))
+        if short != key and short in by_source:
+            return by_source[short]
+        return by_name.get(p.name) if name_counts.get(p.name) == 1 else None
 
     for i in misses:
         results[i] = lookup(paths[i])
@@ -197,7 +220,7 @@ def _metadata_pass(dst: Path, src: Path, w: int, h: int) -> None:
         "exiftool",
         "-overwrite_original",
         "-TagsFromFile",
-        str(src),
+        runtime.short_path(src),  # read side: 8.3 name is safe on Windows
         "-all:all",
         "-Orientation#=1",
         "-XMP-tiff:Orientation#=1",
@@ -205,12 +228,23 @@ def _metadata_pass(dst: Path, src: Path, w: int, h: int) -> None:
         f"-EXIF:PixelYDimension={h}",
         f"-XMP-tiff:ImageWidth={w}",
         f"-XMP-tiff:ImageHeight={h}",
-        str(dst),
+        str(dst),  # write side: never the short name (runtime.short_path)
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **runtime.no_window(),
+    )
     if proc.returncode != 0:
         dst.unlink(missing_ok=True)
-        raise ExportError(f"exiftool metadata pass failed: {proc.stderr.strip()}")
+        detail = proc.stderr.strip() or "exiftool failed"
+        hint = runtime.path_problem(src) or runtime.path_problem(dst)
+        if hint:
+            detail = f"{detail} ({hint})"
+        raise ExportError(f"exiftool metadata pass failed: {detail}")
 
 
 def export(

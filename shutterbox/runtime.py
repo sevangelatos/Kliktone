@@ -9,12 +9,19 @@ it), so putting that directory on PATH is enough.
 Frozen builds ship the distribution inside the app folder (see
 Shutterbox.spec); development checkouts fall back to the repo's
 third_party/exiftool when exiftool is not already installed on PATH.
+
+The helpers below harden the exiftool subprocess calls themselves for
+Windows: no console flash, UTF-8 decoding of exiftool output, and 8.3
+short names for read-only arguments (the Windows ExifTool build is ANSI
+and mangles names outside the system code page).
 """
 
 from __future__ import annotations
 
+import locale
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -51,3 +58,84 @@ def prepare() -> None:
         if (cand / "exiftool.exe").is_file():
             os.environ["PATH"] = f"{cand}{os.pathsep}{os.environ.get('PATH', '')}"
             return
+
+
+def no_window() -> dict:
+    """subprocess kwargs that keep console apps from flashing a window.
+
+    exiftool.exe is a console-subsystem binary, so every spawn from the
+    windowed (console=False) build would otherwise pop a console window
+    on Windows. CREATE_NO_WINDOW suppresses that. The constant only
+    exists on Windows and POSIX subprocess rejects nonzero creationflags,
+    so other platforms get no kwargs at all.
+    """
+    if sys.platform != "win32":
+        return {}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return {"creationflags": flags} if flags else {}
+
+
+def short_path(path: str | Path) -> str:
+    """8.3 short name of ``path``; for exiftool READ arguments on Windows.
+
+    The Windows ExifTool build converts command-line arguments through the
+    system ANSI code page, so names holding characters outside it (CJK,
+    Cyrillic, ...) arrive mangled and exiftool reports "No matching
+    files". Names inside the code page survive the conversion and keep
+    the long path; only the ones that would be mangled get the 8.3 short
+    name, which is ASCII wherever the volume generates short names.
+    Returns the input unchanged off Windows, when the name is encodable,
+    when 8.3 generation is disabled (the query then echoes the long path)
+    or when it fails.
+
+    NEVER hand a short name to an exiftool *write*: -overwrite_original on
+    a short name deletes the original entry and leaves the file under the
+    literal 8.3 name, losing the real filename (verified on ExifTool
+    13.69 / Windows). Writes keep the real path and fail cleanly instead.
+    """
+    text = str(path)
+    if sys.platform != "win32" or path_problem(text) is None:
+        return text
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(32_000)
+        got = ctypes.windll.kernel32.GetShortPathNameW(text, buf, len(buf))
+    except (OSError, AttributeError, ValueError):
+        return text
+    if 0 < got < len(buf):
+        return buf.value
+    return text
+
+
+def path_problem(path: str | Path) -> str | None:
+    """Actionable hint when exiftool cannot open ``path``, else None.
+
+    Fires exactly on Windows when the name holds characters outside the
+    system ANSI code page - the range the Windows ExifTool build mangles -
+    so a "No matching files" failure can say why instead of mystifying.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        str(path).encode(locale.getpreferredencoding(False), "strict")
+    except UnicodeEncodeError:
+        return (
+            "the name holds characters ExifTool's Windows build cannot "
+            "represent; rename the file and retry"
+        )
+    return None
+
+
+def match_key(text: str) -> str:
+    """Normalise a path for comparing exiftool's SourceFile echo with ours.
+
+    exiftool echoes SourceFile with forward slashes while Windows paths
+    are spelled with backslashes, so exact matching only ever worked on
+    POSIX; Windows fell through to the basename map, which misattributes
+    duplicate basenames. Backslashes are illegal in Windows filenames, so
+    folding them is lossless there; elsewhere the text is unchanged.
+    """
+    if sys.platform == "win32":
+        return text.replace("\\", "/")
+    return text

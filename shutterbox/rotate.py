@@ -21,6 +21,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import meta
+from . import runtime
 
 ORIENTATION_TAG = 274
 
@@ -73,13 +74,21 @@ def rotate_file(path: str | Path, direction: str) -> int:
             "-overwrite_original",
             f"-Orientation#={new}",
             f"-XMP-tiff:Orientation#={new}",
+            # Write target: the real path, never the 8.3 short name -
+            # exiftool would rename the file to the literal short name
+            # (see runtime.short_path).
             str(path),
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        **runtime.no_window(),
     )
     if proc.returncode != 0:
-        raise RotateError(
-            f"cannot rotate {path.name}: {proc.stderr.strip() or 'exiftool failed'}"
-        )
+        detail = proc.stderr.strip() or "exiftool failed"
+        hint = runtime.path_problem(path)
+        if hint:
+            detail = f"{detail} ({hint})"
+        raise RotateError(f"cannot rotate {path.name}: {detail}")
     return new
