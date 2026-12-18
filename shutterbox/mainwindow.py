@@ -1116,7 +1116,10 @@ class MainWindow(QMainWindow):
         mean = patch.reshape(-1, 3).mean(axis=0)
         try:
             gains = gains_from_mean(mean)
-        except ValueError:
+        except Exception:
+            self.statusBar().showMessage("cannot sample that patch", 5000)
+            return
+        if gains is None:
             self.statusBar().showMessage("cannot sample that patch", 5000)
             return
         if deviation_from_neutral(mean) <= 0.01:

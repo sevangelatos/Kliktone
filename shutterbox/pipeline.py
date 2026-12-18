@@ -544,7 +544,7 @@ def linearise(uint8_rgb: np.ndarray) -> np.ndarray:
 # --------------------------------------------------------------------------
 # Gains <-> manifold (decisions 2, 6)
 # --------------------------------------------------------------------------
-def gains_from_mean(mean) -> np.ndarray:
+def gains_from_mean(mean) -> np.ndarray | None:
     """Exact per-channel inverse of a patch mean, luminance-normalised.
 
     Used by the picker and auto-WB to store off-grid gains exactly
@@ -552,7 +552,7 @@ def gains_from_mean(mean) -> np.ndarray:
     """
     m = np.asarray(mean, dtype=np.float64)
     if m.shape != (3,) or not np.all(np.isfinite(m)) or np.any(m <= 0.0):
-        raise ValueError("patch mean must be three finite positive values")
+        return None
     req = 1.0 / m
     return req / float(_SRGB_LUMA @ req)
 

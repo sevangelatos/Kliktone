@@ -293,10 +293,8 @@ def test_gains_from_mean_and_deviation():
     assert abs(float(LUMA @ g) - 1.0) < 1e-12
     corrected = mean * g
     assert np.allclose(corrected / corrected.max(), [1, 1, 1], atol=1e-9)
-    with pytest.raises(ValueError):
-        gains_from_mean(np.array([0.0, 1.0, 1.0]))
-    with pytest.raises(ValueError):
-        gains_from_mean(np.array([1.0, np.nan, 1.0]))
+    assert gains_from_mean(np.array([0.0, 1.0, 1.0])) is None
+    assert gains_from_mean(np.array([1.0, np.nan, 1.0])) is None
     assert deviation_from_neutral(np.array([1.0, 1.0, 1.0])) == 0.0
     assert deviation_from_neutral(np.array([1.05, 1.0, 0.95])) > 0.0
 
