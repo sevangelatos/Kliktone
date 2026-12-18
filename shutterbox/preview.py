@@ -433,26 +433,27 @@ class Preview(QGraphicsView):
 
     # -- zoom / pan -------------------------------------------------------------
     def _apply_scale(self, scale: float, fixed_view: QPoint | None = None) -> None:
-        before = self.mapToScene(fixed_view) if fixed_view is not None else None
-        self._scale = scale
-        self.resetTransform()
-        self.scale(scale, scale)
+        if fixed_view is not None:
+            scene_pos = self.mapToScene(fixed_view)
+            self._scale = scale
+            self.resetTransform()
+            self.scale(scale, scale)
+            # Keep scene_pos at fixed_view: scroll = scene * scale - view
+            self.horizontalScrollBar().setValue(
+                int(round(scene_pos.x() * self._scale - fixed_view.x()))
+            )
+            self.verticalScrollBar().setValue(
+                int(round(scene_pos.y() * self._scale - fixed_view.y()))
+            )
+        else:
+            self._scale = scale
+            self.resetTransform()
+            self.scale(scale, scale)
         # bilinear (smooth) whenever scale != 1:1, nearest (fast) at 1:1
         self.setRenderHint(QPainter.SmoothPixmapTransform, abs(scale - 1.0) > 1e-9)
         if abs(scale - 1.0) < 1e-9:  # integer-pan snapping at 1:1
             self.horizontalScrollBar().setValue(int(round(self.horizontalScrollBar().value())))
             self.verticalScrollBar().setValue(int(round(self.verticalScrollBar().value())))
-        if before is not None:
-            after = self.mapToScene(fixed_view)
-            delta = after - before
-            # keep the scene point under fixed_view stationary: with
-            # scene = (view + scroll) / scale, scroll2 = scroll1 - delta*scale2
-            self.horizontalScrollBar().setValue(
-                int(round(self.horizontalScrollBar().value() - delta.x() * self._scale))
-            )
-            self.verticalScrollBar().setValue(
-                int(round(self.verticalScrollBar().value() - delta.y() * self._scale))
-            )
         if self._scale > self._proxy_scale + 1e-6:
             self._maybe_request_full(debounce=False)  # past proxy detail: full res now
         elif self._scale < 0.1 * self._proxy_scale:
