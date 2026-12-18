@@ -1,5 +1,9 @@
 """Reveal a file in the system file manager, highlighting it where possible.
 
+Windows: Explorer's ``/select`` switch opens the containing folder and puts
+the file in the selection, so ``command_for`` returns that command line
+directly.
+
 There is no standard "open this file in the file manager" verb on Linux:
 some managers accept a selection flag (``nautilus --select``, ``dolphin
 --select``, ``caja --select``), some select a bare file argument (``nemo``,
@@ -14,6 +18,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -67,16 +72,32 @@ _DE_PREFERENCE: dict[str, str] = {
 }
 
 
+def _windows_command(path: Path) -> str:
+    """Explorer command line that opens ``path``'s folder and selects it.
+
+    Explorer's ``/select`` switch needs the path glued to the comma and quoted
+    as a whole, so this is built as a single string; routing it through the
+    list-to-commandline joiner would insert a space after the comma.
+    """
+    return f'explorer /select,"{path}"'
+
+
 def command_for(
     path: str | Path,
     desktop: str | None = None,
     which: Callable[[str], str | None] | None = None,
-) -> list[str] | None:
-    """Command list that shows ``path`` in the best installed manager.
+    platform: str | None = None,
+) -> list[str] | str | None:
+    """Command that shows ``path`` in the best installed manager.
 
-    ``desktop`` overrides XDG_CURRENT_DESKTOP for testing; ``which`` overrides
-    the binary lookup. Returns None when nothing (not even xdg-open) exists.
+    A list of argv tokens on Linux, a single command-line string on Windows
+    (Explorer needs the exact ``/select,"path"`` spelling). ``desktop``
+    overrides XDG_CURRENT_DESKTOP for testing; ``which`` overrides the binary
+    lookup; ``platform`` overrides sys.platform. Returns None when nothing
+    (not even xdg-open) exists.
     """
+    if (platform or sys.platform) == "win32":
+        return _windows_command(Path(path))
     lookup = which or shutil.which
     path = Path(path)
     if desktop is None:
@@ -106,11 +127,12 @@ class RevealError(RuntimeError):
     """No file manager (and no xdg-open) is installed."""
 
 
-def reveal(path: str | Path) -> None:
+def reveal(path: str | Path, platform: str | None = None) -> None:
     """Show ``path`` in the file manager, detached; raises RevealError."""
-    cmd = command_for(path)
+    cmd = command_for(path, platform=platform)
     if cmd is None:
         raise RevealError("no file manager found")
+    program = cmd[0] if isinstance(cmd, list) else cmd.split(maxsplit=1)[0]
     try:
         subprocess.Popen(
             cmd,
@@ -119,4 +141,4 @@ def reveal(path: str | Path) -> None:
             start_new_session=True,
         )
     except OSError as exc:
-        raise RevealError(f"cannot start {cmd[0]}: {exc}") from exc
+        raise RevealError(f"cannot start {program}: {exc}") from exc
