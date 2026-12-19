@@ -1,25 +1,33 @@
-"""Trash backend: ``gio trash`` when available, manual freedesktop fallback.
+"""Trash backends: Recycle Bin via send2trash on Windows, gio/manual freedesktop elsewhere.
 
-Probe 1 (Rev 5) found ``gio trash`` refusing this filesystem and ``trash-put``
-absent, so a manual freedesktop backend was written. Re-probed 2026-12-17:
-gio 2.72 trashes files on this filesystem correctly (restorable ``.trashinfo``
-entries in ``~/.local/share/Trash``), so the standard tool is primary again
-and the manual backend remains the fallback for machines without gio.
+Windows: the ``send2trash`` package sends files to the Recycle Bin —
+restorable, headless (no dialogs), and oversized files are deleted outright
+exactly like Explorer does. Its Windows backend uses ``SHFileOperationW``
+with ``FOF_ALLOWUNDO`` (or ``IFileOperation`` when pywin32 is installed) and
+converts long paths via ``GetShortPathNameW``, so MAX_PATH is not a limit.
+Linux: ``gio trash`` when available (Probe 1 (Rev 5) found it refusing this
+filesystem and ``trash-put`` absent, so a manual freedesktop backend was
+written; re-probed 2026-12-17, gio 2.72 trashes correctly), with the manual
+backend as the fallback for machines without gio. send2trash is not used on
+Linux because the manual backend honors an explicit ``trash_root`` (tests,
+custom roots), which send2trash cannot target. macOS has no backend yet and
+still falls through to the manual freedesktop root, which is wrong there
+too; send2trash would fix it with a one-line platform check.
+
 Passing ``trash_root`` pins the manual backend to that root (tests, custom
 roots); ``backend="manual"`` forces it otherwise.
-
-Neither Qt nor the Python standard library exposes a trash API, so there is
-no in-process cross-platform option; a future port to macOS/Windows would go
-through send2trash or per-platform APIs. This app is Linux-only for now.
 """
 
 from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
+
+from send2trash import send2trash
 
 _FILES = "files"
 _INFO = "info"
@@ -53,6 +61,20 @@ def _gio_trash(src: Path) -> bool:
     return proc.returncode == 0
 
 
+def _trash_native(src: Path) -> None:
+    """Send ``src`` to the Recycle Bin via send2trash (Windows only).
+
+    send2trash moves the file to the Recycle Bin when the drive has one and
+    the file fits; oversized files are deleted outright, matching Explorer.
+    It raises OSError on failure, re-raised here as TrashError so callers see
+    one error type.
+    """
+    try:
+        send2trash(str(src))
+    except OSError as exc:
+        raise TrashError(f"cannot trash {src.name}: {exc}") from exc
+
+
 def trash_file(
     path: str | Path,
     trash_root: Path | None = None,
@@ -60,8 +82,9 @@ def trash_file(
 ) -> Path | None:
     """Move ``path`` into the trash; returns the manual-backend destination.
 
-    ``backend`` is "auto" (gio first, manual fallback), "gio" (no fallback)
-    or "manual". An explicit ``trash_root`` implies "manual" on that root.
+    ``backend`` is "auto" (Recycle Bin on Windows; gio first, manual
+    fallback elsewhere), "gio" (no fallback) or "manual". An explicit
+    ``trash_root`` implies "manual" on that root.
     """
     src = Path(path)
     if backend not in ("auto", "gio", "manual"):
@@ -79,6 +102,9 @@ def trash_file(
         if proc.returncode != 0:
             err = proc.stderr.decode(errors="replace").strip()
             raise TrashError(f"gio trash failed: {err or proc.returncode}")
+        return None
+    if sys.platform == "win32":
+        _trash_native(src)
         return None
     if _gio_trash(src):
         return None
@@ -118,9 +144,9 @@ def trash_paths(
 ) -> list[Path | None]:
     """Trash each path in order; raises TrashError on the first failure.
 
-    Files already moved stay moved (the freedesktop trash has no rollback);
+    Files already moved stay moved (no backend here offers rollback);
     the caller reports whatever moved before the error. Entries are None for
-    gio-trashed files, whose destination gio does not report.
+    Recycle Bin / gio trashed files, whose destination is not reported.
     """
     moved: list[Path | None] = []
     for p in paths:

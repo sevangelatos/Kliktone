@@ -40,9 +40,16 @@ this session's goals.
 
 ### Report only (no code change this session — follow-ups)
 
-- `trash.py` is Linux-only (`gio trash`); Delete on Windows silently falls
-  back to a fake `~/.local/share/Trash` folder instead of the Recycle Bin.
-  Suggested fix: `send2trash` or `SHFileOperationW` via ctypes.
+- [x] **Recycle Bin on Windows** (resolved in a follow-up): `trash.py`
+  now routes Delete through `send2trash` (added as a dependency) instead of
+  the fake `~/.local/share/Trash` fallback — files go to the real Recycle
+  Bin, restorable and headless, with oversized files deleted outright like
+  Explorer. Its Windows backend uses `SHFileOperationW` + `FOF_ALLOWUNDO`
+  (or `IFileOperation` when pywin32 is installed) and 8.3 short-path
+  handling. Linux keeps `gio`/manual freedesktop (the manual backend honors
+  an explicit `trash_root`, which `send2trash` cannot target); macOS still
+  falls through to the manual root — a one-line `send2trash` platform check
+  would close that gap.
 - Non-ASCII *write* paths remain unsupported (clean failure + hint); a
   future fix could copy to an ASCII temp file or pass data via exiftool
   stdin / @arg-files.
@@ -98,3 +105,13 @@ this session's goals.
   (205 collected, 50.7 s). Occasional `test_ui.py` timing-race failures
   can still occur; they reproduce on the baseline tree too and are
   tracked as the follow-up above.
+- Recycle Bin follow-up (`send2trash`): `tests/test_trash_windows.py`
+  covers the send2trash wiring and error wrapping; the real-shell round trip
+  skips under a sandboxed execution context (the Recycle Bin is not writable
+  there, so the shell permanently deletes — matching Explorer) and passes
+  where the bin is writable. Full suite after the change: **194 passed, 13
+  skipped, 1 failed** — the single failure is
+  `test_ui.py::test_fit_centred_and_zoom_clamps` (empty preview pixmap →
+  ZeroDivisionError), verified via `git stash` to fail identically on the
+  baseline tree; it is the pre-existing `test_ui.py` render-wait race
+  documented above, not a regression.

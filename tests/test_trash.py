@@ -1,6 +1,7 @@
 """Trash backend selection: gio first, manual fallback, root pinning."""
 
 import subprocess
+import sys
 
 import pytest
 
@@ -14,6 +15,10 @@ def src(tmp_path):
     return p
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows auto backend is the Recycle Bin (test_trash_windows.py)",
+)
 def test_auto_backend_selection(src, tmp_path, monkeypatch):
     root = tmp_path / "trash"
     monkeypatch.setattr(trash, "default_trash_root", lambda: root)
