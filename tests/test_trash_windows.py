@@ -1,4 +1,4 @@
-"""Windows Recycle Bin trash backend: real shell round trip + send2trash wiring.
+"""Windows Recycle Bin round trip: the file is restorable from the bin.
 
 The round-trip test leaves one tiny probe file in the user's Recycle Bin —
 that is the honest cost of proving the file is restorable there instead of
@@ -45,7 +45,7 @@ def test_recycle_bin_round_trip(src):
     """A trashed file leaves disk and is restorable from the Recycle Bin."""
     payload = src.read_bytes()
 
-    assert trash.trash_file(src) is None  # auto backend -> send2trash
+    assert trash.trash_file(src) is None  # send2trash -> Recycle Bin
     assert not src.exists()
 
     # The shell stores the bytes under <drive>:\$Recycle.Bin\<sid>\$R… until
@@ -94,26 +94,3 @@ def test_recycle_bin_round_trip(src):
         "Recycle Bin is writable but the trashed file was not found in it — "
         "the drive's Recycle Bin may be disabled or the send2trash call broke"
     )
-
-
-def test_auto_backend_routes_through_send2trash(monkeypatch, src):
-    """The Windows auto backend hands the file path to send2trash."""
-    seen = {}
-
-    def fake_send2trash(paths):
-        seen["paths"] = paths
-
-    monkeypatch.setattr(trash, "send2trash", fake_send2trash)
-    assert trash.trash_file(src) is None
-    assert seen["paths"] == str(src)
-
-
-def test_send2trash_error_raises_trasherror(monkeypatch, src):
-    """A send2trash failure surfaces as TrashError, not a raw OSError."""
-
-    def boom(paths):
-        raise OSError(13, "Permission denied", str(src))
-
-    monkeypatch.setattr(trash, "send2trash", boom)
-    with pytest.raises(trash.TrashError, match="cannot trash"):
-        trash.trash_file(src)

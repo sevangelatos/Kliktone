@@ -8,9 +8,9 @@ menu bar (File/Edit/Adjust/View/Help) shares every QAction with the toolbar. Eve
 sidecar and refreshes list marker + preview. Undo stacks are per image and
 session-only, seeded at the sidecar baseline (cross-session undo floor).
 
-Delete moves JPEGs and their sidecars to the system trash — the Recycle Bin
-on Windows (via send2trash), gio/manual freedesktop elsewhere (Probe 1);
-HEIC twins are never touched. Export renders full-res with edits on a worker
+Delete moves JPEGs and their sidecars to the system trash via send2trash
+(Recycle Bin on Windows, Trash on macOS, gio/freedesktop on Linux); HEIC
+twins are never touched. Export renders full-res with edits on a worker
 thread and carries metadata via exiftool (Probe 2).
 """
 
