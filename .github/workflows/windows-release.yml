@@ -1,0 +1,140 @@
+name: Windows release build
+
+# Builds the Shutterbox Windows executable (PyInstaller, onedir) and attaches
+# the zip to the GitHub release for the tag being released.
+#
+# Triggers:
+#   - publishing a GitHub release (the normal path)
+#   - pushing a v* tag (a release for the tag is created if it does not exist)
+#   - a manual run (Actions -> "Windows release build" -> Run workflow), which
+#     takes a tag name and creates the release if needed
+#
+# ExifTool is downloaded pinned and checksum-verified from SourceForge, so CI
+# needs nothing pre-installed or vendored beyond the repository itself.
+
+on:
+  release:
+    types: [published]
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to attach the build to (release is created if missing)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  # Pinned ExifTool Windows distribution (the version the app is tested with).
+  # Checksums: https://exiftool.org/checksums-13.69.txt
+  EXIFTOOL_VERSION: '13.69'
+  EXIFTOOL_SHA256: '76a88a7bc13b0235b2d01f633cfb7964536ea9fe0dbafc2382a382b7d52d1c04'
+  # Tag the built zip is attached to, whichever way the workflow was triggered.
+  RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag || github.ref_name }}
+  EVENT_NAME: ${{ github.event_name }}
+
+jobs:
+  build-windows:
+    name: Build Windows executable
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python 3.12
+        run: uv python install 3.12
+
+      - name: Stage ExifTool (pinned, checksum-verified)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = "https://sourceforge.net/projects/exiftool/files/exiftool-${env:EXIFTOOL_VERSION}_64.zip/download"
+          curl.exe -fSL --retry 3 --retry-delay 5 -o exiftool.zip $url
+          if ($LASTEXITCODE -ne 0) { throw "ExifTool download failed (curl exit $LASTEXITCODE)" }
+          $actual = (Get-FileHash exiftool.zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $env:EXIFTOOL_SHA256) {
+              throw "ExifTool SHA256 mismatch: expected $($env:EXIFTOOL_SHA256), got $actual"
+          }
+          Expand-Archive exiftool.zip -DestinationPath exiftool-dist
+          $exe = Get-ChildItem -Recurse exiftool-dist -Filter '*.exe' |
+              Where-Object { $_.Name -like 'exiftool*' -and $_.DirectoryName -notlike '*exiftool_files*' } |
+              Select-Object -First 1
+          if (-not $exe) { throw 'No exiftool launcher found in the archive' }
+          $dataDir = Join-Path $exe.DirectoryName 'exiftool_files'
+          if (-not (Test-Path $dataDir)) { throw "exiftool_files not found next to $($exe.Name)" }
+          New-Item -ItemType Directory -Force -Path third_party/exiftool | Out-Null
+          Copy-Item $exe.FullName third_party/exiftool/exiftool.exe
+          Copy-Item -Recurse $dataDir third_party/exiftool/exiftool_files
+          $ver = & third_party/exiftool/exiftool.exe -ver
+          if ($ver -notlike "*$env:EXIFTOOL_VERSION*") {
+              throw "Staged ExifTool reports '$ver', expected $($env:EXIFTOOL_VERSION)"
+          }
+          Write-Host "Staged ExifTool $ver"
+
+      - name: Build executable (PyInstaller)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -File tools/build_exe.ps1
+          if ($LASTEXITCODE -ne 0) { throw "tools/build_exe.ps1 failed (exit $LASTEXITCODE)" }
+
+      - name: Package build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          if ([string]::IsNullOrWhiteSpace($tag)) { throw 'RELEASE_TAG is empty' }
+          if (-not (Test-Path 'dist/Shutterbox/Shutterbox.exe')) {
+              throw 'dist/Shutterbox/Shutterbox.exe not found - did the build step run?'
+          }
+          $safeTag = $tag -replace '[^A-Za-z0-9._-]', '-'
+          $zipName = "Shutterbox-$safeTag-windows-x64.zip"
+          $readme = @(
+              "Shutterbox $tag - Windows 64-bit build"
+              ''
+              '1. Extract this archive anywhere.'
+              '2. Open the extracted Shutterbox folder.'
+              '3. Run Shutterbox.exe.'
+              ''
+              'Nothing else needs to be installed: the Python/Qt runtime and ExifTool'
+              'are bundled. The build is not code-signed, so Windows SmartScreen may'
+              'warn on first run (choose "More info" then "Run anyway").'
+          )
+          Set-Content -Path 'dist/Shutterbox/README.txt' -Value $readme
+          Compress-Archive -Path 'dist/Shutterbox' -DestinationPath $zipName
+          Add-Content -Path $env:GITHUB_ENV -Value "ZIP_NAME=$zipName"
+          $item = Get-Item $zipName
+          Write-Host ('Packaged {0} ({1:N1} MB)' -f $item.Name, ($item.Length / 1MB))
+
+      - name: Attach build to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $zip = $env:ZIP_NAME
+          if ([string]::IsNullOrWhiteSpace($tag)) { throw 'RELEASE_TAG is empty' }
+          if (-not (Test-Path $zip)) { throw "Asset $zip not found" }
+          if ($env:EVENT_NAME -ne 'release') {
+              # Tag push or manual dispatch: make sure a release exists for the tag.
+              gh release create $tag --title "Shutterbox $tag" --generate-notes
+              if ($LASTEXITCODE -ne 0) {
+                  Write-Host "gh release create failed (exit $LASTEXITCODE); checking for an existing release..."
+                  gh release view $tag
+                  if ($LASTEXITCODE -ne 0) { throw "Could not create or find a release for tag $tag" }
+              }
+          }
+          gh release upload $tag $zip --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed (exit $LASTEXITCODE)" }
+          Write-Host "Attached $zip to release $tag"

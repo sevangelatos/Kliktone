@@ -109,3 +109,15 @@ launch. The ExifTool distribution is bundled into
 `shutterbox/runtime.py`, so the built app needs nothing installed on the
 target machine. Building it, on the other hand, expects `third_party/exiftool`
 to be present (see Setup above).
+
+### Automatic Windows releases
+
+The workflow
+[`.github/workflows/windows-release.yml`](.github/workflows/windows-release.yml)
+does this build for you on GitHub: publishing a release, pushing a `v*` tag,
+or running the workflow manually (Actions → *Windows release build* → *Run
+workflow*, which takes a tag name) builds `dist/Shutterbox` with PyInstaller,
+zips it, and attaches `Shutterbox-<tag>-windows-x64.zip` to the GitHub release
+for that tag. If the tag has no release yet (tag push or manual run), the
+workflow creates one. The workflow downloads a pinned, checksum-verified
+ExifTool 13.69 from SourceForge, so no vendored copy is needed in CI.
