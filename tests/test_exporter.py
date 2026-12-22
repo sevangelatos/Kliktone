@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -10,7 +11,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from shutterbox import exporter
+from shutterbox import exporter, meta, sidecar
 from shutterbox.pipeline import Edits
 
 pytestmark = pytest.mark.skipif(
@@ -184,3 +185,124 @@ def test_capture_times_batch_matches_source_not_basename(tmp_path):
     times = exporter.capture_times_batch([a, b, c])
     assert times == [exporter.capture_time(a), exporter.capture_time(b), None]
     assert times[0] < times[1]
+
+
+# -- passthrough: byte-for-byte copy of unedited JPEGs --------------------------
+
+
+def test_passthrough_copies_bytes_and_stamps_capture_mtime(tmp_path, monkeypatch):
+    src = _src_jpeg(tmp_path / "a.jpg", 64, 48, "2020:01:02 03:04:05")
+
+    # The mtime must come from the piexif header read only: if the copy
+    # ever reached for the exiftool-fallback wrapper, this raises.
+    def _no_fallback(_path):
+        raise AssertionError("exiftool fallback must not run for passthrough")
+
+    monkeypatch.setattr(exporter, "capture_time", _no_fallback)
+
+    out = exporter.export(src, tmp_path / "out", passthrough=True)
+    assert out.read_bytes() == src.read_bytes()
+    cap = meta.capture_time(src)
+    assert cap is not None
+    assert abs(out.stat().st_mtime - cap) <= 2.0
+
+
+def test_passthrough_without_capture_tag_keeps_source_mtime(tmp_path):
+    src = _src_jpeg(tmp_path / "a.jpg", 64, 48)
+    old = 1600000000.0
+    os.utime(src, (old, old))
+
+    out = exporter.export(src, tmp_path / "out", passthrough=True)
+    assert out.read_bytes() == src.read_bytes()
+    assert abs(out.stat().st_mtime - old) <= 1.0
+
+
+def test_passthrough_ignored_for_edited_sidecar(tmp_path):
+    src = _src_jpeg(tmp_path / "a.jpg", 640, 480)
+    sidecar.save(src, Edits(exposure_ev=1.0))
+
+    out = exporter.export(src, tmp_path / "out", passthrough=True)
+    assert out.name == "a.jpg"
+    assert out.read_bytes() != src.read_bytes()
+
+
+def test_passthrough_copies_favorite_with_default_edits(tmp_path):
+    src = _src_jpeg(tmp_path / "a.jpg", 64, 48)
+    sidecar.save(src, Edits(), favorite=True)
+
+    out = exporter.export(src, tmp_path / "out", passthrough=True)
+    assert out.read_bytes() == src.read_bytes()
+
+
+def test_passthrough_carries_orientation_tag(tmp_path):
+    src = _src_jpeg(tmp_path / "a.jpg", 64, 48)
+    # Numeric spelling: the bare -Orientation#6 is invalid on this exiftool
+    # build and silently no-ops (see rotate.py).
+    subprocess.run(
+        ["exiftool", "-overwrite_original", "-Orientation#=6", str(src)],
+        check=True,
+        capture_output=True,
+    )
+
+    out = exporter.export(src, tmp_path / "out", passthrough=True)
+    assert out.read_bytes() == src.read_bytes()
+    assert _orientation(out) == 6
+
+
+def test_passthrough_falls_through_for_heic_and_downscale(tmp_path):
+    src = _src_jpeg(tmp_path / "a.jpg", 800, 600)
+
+    out_heic = exporter.export(src, tmp_path / "out_heic", fmt="HEIC", passthrough=True)
+    assert out_heic.suffix == ".heic"
+    assert out_heic.read_bytes() != src.read_bytes()
+
+    out_small = exporter.export(
+        src, tmp_path / "out_small", downscale_on=True, cap=100, passthrough=True
+    )
+    with Image.open(out_small) as im:
+        assert max(im.size) == 100
+    assert out_small.stat().st_size < src.stat().st_size
+    assert out_small.read_bytes() != src.read_bytes()
+
+
+def test_passthrough_ignored_for_heic_source_with_jpeg_output(tmp_path):
+    # A HEIC source must never be byte-copied into a .jpg even with
+    # passthrough on: the suffix guard sends it down the normal path.
+    jpeg = _src_jpeg(tmp_path / "src.jpg", 64, 48)
+    heic = exporter.export(jpeg, tmp_path / "heic", fmt="HEIC")
+
+    out = exporter.export(heic, tmp_path / "out", fmt="JPEG", passthrough=True)
+    assert out.name == "src.jpg"
+    assert out.read_bytes() != heic.read_bytes()
+    with Image.open(out) as im:
+        assert im.format == "JPEG"
+
+
+def test_passthrough_collision_suffix(tmp_path):
+    src = _src_jpeg(tmp_path / "a.jpg", 64, 48)
+    dst = tmp_path / "out"
+    dst.mkdir()
+    (dst / "a.jpg").write_bytes(b"existing")
+
+    out = exporter.export(src, dst, passthrough=True)
+    assert out.name == "a-2.jpg"
+    assert out.read_bytes() == src.read_bytes()
+    assert (dst / "a.jpg").read_bytes() == b"existing"
+
+
+def test_passthrough_normalises_jpeg_extension(tmp_path):
+    src = _src_jpeg(tmp_path / "photo.jpeg", 64, 48)
+
+    out = exporter.export(src, tmp_path / "out", passthrough=True)
+    assert out.name == "photo.jpg"
+    assert out.read_bytes() == src.read_bytes()
+
+
+def test_passthrough_still_requires_exiftool(tmp_path, monkeypatch):
+    src = _src_jpeg(tmp_path / "a.jpg", 64, 48)
+    monkeypatch.setattr(exporter, "exiftool_available", lambda: False)
+
+    with pytest.raises(exporter.ExportError, match="exiftool"):
+        exporter.export(src, tmp_path / "out", passthrough=True)
+    assert not (tmp_path / "out").exists()
+    assert list(tmp_path.glob("out*")) == []

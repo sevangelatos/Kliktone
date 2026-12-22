@@ -11,6 +11,12 @@ UTC offsets carried by the EXIF time).
 
 exiftool is required: checked at startup (app.py) and again here so a
 missing binary fails cleanly with no partial file.
+
+With ``passthrough=True``, an unedited JPEG (default sidecar edits, JPEG
+format, no downscale) is copied byte-for-byte instead of re-encoded:
+faster and lossless. The mtime is stamped from the piexif capture time
+when present, else the source mtime is kept; exiftool is never spawned
+for the copy itself (but the startup check above still applies).
 """
 
 from __future__ import annotations
@@ -247,6 +253,32 @@ def _metadata_pass(dst: Path, src: Path, w: int, h: int) -> None:
         raise ExportError(f"exiftool metadata pass failed: {detail}")
 
 
+def _passthrough_copy(src: Path, dst_dir: Path) -> Path:
+    """Byte-for-byte copy of an unedited JPEG (no re-encode).
+
+    The destination mtime is stamped from the capture time when the header
+    carries one — piexif read only, because spawning exiftool per file
+    would defeat the point of passthrough; otherwise the source mtime is
+    kept (copy2). Same .part + replace atomicity as _encode.
+    """
+    dst = collision_path(dst_dir / f"{src.stem}.jpg")
+    fd, tmp = tempfile.mkstemp(dir=str(dst_dir), suffix=".part")
+    os.close(fd)
+    try:
+        shutil.copy2(src, tmp)
+        ts = meta.capture_time(src)
+        if ts is not None:
+            os.utime(tmp, (ts, ts))
+        os.replace(tmp, dst)
+    except Exception as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise ExportError(f"cannot copy {src.name}: {exc}") from exc
+    return dst
+
+
 def export(
     src: str | Path,
     dst_dir: str | Path,
@@ -254,6 +286,7 @@ def export(
     quality: int | None = None,
     downscale_on: bool = False,
     cap: int | None = None,
+    passthrough: bool = False,
 ) -> Path:
     """Export one image; returns the written path. Raises ExportError."""
     if not exiftool_available():
@@ -271,6 +304,18 @@ def export(
         raise ExportError(f"cannot create destination {dst_dir}: {exc}") from exc
 
     edits, _warn = load_sidecar(src)
+    if (
+        passthrough
+        and fmt == "JPEG"
+        and not downscale_on
+        and src.suffix.lower() in (".jpg", ".jpeg")
+        and edits.is_default()
+    ):
+        # Unedited JPEG: copy the bytes instead of re-encoding (faster and
+        # lossless). Non-JPEG sources (a HEIC in a mixed folder) fall
+        # through to the normal path — a byte copy into .jpg would be
+        # unviewable.
+        return _passthrough_copy(src, dst_dir)
     try:
         arr = rendered_array(src, edits)
     except Exception as exc:
