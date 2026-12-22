@@ -9,13 +9,10 @@ transformation mode rules (Smooth != 1:1, Fast at 1:1), pixel-exactness at
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import tempfile
 import time
 from pathlib import Path
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
@@ -395,7 +392,8 @@ EXPECTED_SHORTCUTS = {
     "_act_rot_left": ["Ctrl+Left"],
     "_act_rot_right": ["Ctrl+Right"],
 }
-NO_SHORTCUT = {"_act_about", "_act_reveal"}
+# the View > Theme entries are deliberately menu-only: no icons, no shortcuts
+NO_SHORTCUT = {"_act_about", "_act_reveal", "_act_theme_light", "_act_theme_dark", "_act_theme_system"}
 # the approved menu tree carries no picker entry; it is toolbar-only
 TOOLBAR_ONLY = {"_act_picker", "_act_favorite", "_act_filter"}
 

@@ -1,7 +1,12 @@
 """Shared fixtures for the Shutterbox test suite."""
 
+import os
 import sys
 from pathlib import Path
+
+# The whole suite runs headless: no test may open a real window, even on a
+# machine with a display. Must be set before any QApplication is created.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QSettings

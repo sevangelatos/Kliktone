@@ -2,7 +2,8 @@
 
 Entry point: ``uv run shutterbox [DIR]`` or ``python -m shutterbox [DIR]``.
 When DIR is given it is opened; otherwise the last directory remembered in
-QSettings is restored (if it still exists).
+QSettings is restored (if it still exists). The color scheme is a persisted
+preference set from View > Theme (:mod:`shutterbox.theme`).
 """
 
 from __future__ import annotations

@@ -22,6 +22,9 @@ uv run shutterbox            # Opens the last folder you used
 uv run shutterbox /path/to/photos
 ```
 
+The theme (Light / Dark / System) is switched from **View → Theme** and
+persists in the app preferences; the default follows the OS setting.
+
 #### Or launch it as a program
 The `shutterbox.sh` script at the project root starts the app the same way,
 but can be run directly from any folder (it finds the project and sets up its

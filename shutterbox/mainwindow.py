@@ -71,6 +71,7 @@ from .sidecar import load as load_sidecar
 from .sidecar import load_full
 from .sidecar import save as save_sidecar
 from .sidecar import sidecar_path
+from .theme import apply_theme, load_theme, save_theme
 from .trash import TrashError, trash_paths
 from .undo import UndoStack
 
@@ -130,6 +131,10 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("Shutterbox")
         self.resize(1200, 800)
+
+        # Color-scheme preference (View > Theme), default: follow the OS.
+        self._theme = load_theme()
+        apply_theme(QApplication.instance(), self._theme)
 
         self._path: str | None = None
         self._favorite = False  # current image's star, mirrored in the toolbar
@@ -425,6 +430,24 @@ class MainWindow(QMainWindow):
         self._act_histo.setShortcut("Ctrl+H")
         self._act_histo.toggled.connect(self._preview.set_histogram)
 
+        # View > Theme submenu: persisted color-scheme preference. No icons,
+        # no shortcuts (deliberately menu-only); the attribute names are what
+        # the menu audit in test_ui.py registers.
+        def theme_action(name: str) -> QAction:
+            act = QAction(name.capitalize(), self)
+            act.setCheckable(True)
+            act.triggered.connect(lambda _checked=False, n=name: self._set_theme(n))
+            return act
+
+        self._act_theme_light = theme_action("light")
+        self._act_theme_dark = theme_action("dark")
+        self._act_theme_system = theme_action("system")
+        self._theme_actions = {
+            "light": self._act_theme_light,
+            "dark": self._act_theme_dark,
+            "system": self._act_theme_system,
+        }
+
         self._act_quit = QAction("Quit", self)
         self._act_quit.setShortcut("Ctrl+Q")
         self._act_quit.triggered.connect(self.close)
@@ -480,6 +503,15 @@ class MainWindow(QMainWindow):
         m_view.addAction(self._act_sort)
         m_view.addAction(self._act_collapse)
         m_view.addAction(self._act_histo)
+        m_theme = m_view.addMenu("Theme")
+        m_theme.addActions(
+            [
+                self._theme_actions["light"],
+                self._theme_actions["dark"],
+                self._theme_actions["system"],
+            ]
+        )
+        self._update_theme_actions()
         m_help = menubar.addMenu("&Help")
         m_help.addAction(self._act_about)
 
@@ -529,9 +561,18 @@ class MainWindow(QMainWindow):
     def event(self, e) -> bool:
         # Dark mode follows the system palette (decision 18): cached icons
         # keep the palette they were built with, so drop and re-set them.
-        if e.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange):
+        # The preview backdrop is scheme-driven too (light = flat grey), so
+        # dirty its viewport as well.
+        if e.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.StyleChange,
+        ):
             icons.refresh()
             self._reapply_icons()
+            preview = getattr(self, "_preview", None)  # may predate assignment
+            if preview is not None:
+                preview.viewport().update()
         return super().event(e)
 
     def _reapply_icons(self) -> None:
@@ -844,6 +885,19 @@ class MainWindow(QMainWindow):
         QSettings().setValue(SORT_BY_FILENAME_KEY, checked)
         if self._scan_dir is not None:
             self._list.reapply_sort()
+
+    def _set_theme(self, theme: str) -> None:
+        """View > Theme selection: apply, persist, and re-check the menu."""
+        self._theme = theme
+        apply_theme(QApplication.instance(), theme)
+        save_theme(theme)
+        self._update_theme_actions()
+
+    def _update_theme_actions(self) -> None:
+        # Clicking a checkable action auto-toggles it, so the checked state
+        # is always re-derived from self._theme here.
+        for name, act in self._theme_actions.items():
+            act.setChecked(name == self._theme)
 
     def _about_box(self) -> QMessageBox:
         msg = QMessageBox(self)

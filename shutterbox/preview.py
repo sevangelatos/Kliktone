@@ -27,9 +27,14 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
-from PySide6.QtCore import QObject, QPoint, QRect, Qt, QThreadPool, QTimer, QRunnable, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QTransform
-from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
+from PySide6.QtCore import QObject, QEvent, QPoint, QRect, Qt, QThreadPool, QTimer, QRunnable, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPen, QPixmap, QTransform
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsPixmapItem,
+    QGraphicsScene,
+    QGraphicsView,
+)
 
 from . import histogram
 from .pipeline import DEFAULT_EDITS, Edits, linearise, load_jpeg, render
@@ -41,6 +46,31 @@ _HIST_COLORS = ((235, 70, 70), (70, 235, 90), (90, 140, 255))
 ZOOM_MIN, ZOOM_MAX = 0.01, 4.0  # plan Rev 5 decision 13: 1%-400%
 WHEEL_STEP = 1.25
 DEBOUNCE_MS = 250
+# Light theme: flat neutral-grey backdrop behind the image (decision 18 keeps
+# the dark theme on the palette-driven default).
+LIGHT_BG = QColor(146, 146, 146)
+
+
+def _is_light_theme() -> bool:
+    """True when the app currently shows the light color scheme.
+
+    Prefers the explicit scheme hint (Qt 6.5+, incl. the View > Theme
+    override); on platforms that do not report it, falls back to palette
+    lightness (the same heuristic pyqtgraph/Qt use: light text on a dark
+    window = dark).
+    """
+    app = QApplication.instance()
+    if app is None:
+        return True
+    scheme = app.styleHints().colorScheme()
+    if scheme == Qt.ColorScheme.Light:
+        return True
+    if scheme == Qt.ColorScheme.Dark:
+        return False
+    pal = app.palette()
+    return pal.color(QPalette.ColorRole.WindowText).lightness() <= pal.color(
+        QPalette.ColorRole.Window
+    ).lightness()
 
 
 class _Signals(QObject):
@@ -215,6 +245,26 @@ class Preview(QGraphicsView):
         self._hist_frame: np.ndarray | None = None
         self._hist_counts: np.ndarray | None = None
         self._hist_pixmap: QPixmap | None = None
+
+    def drawBackground(self, painter, rect) -> None:  # noqa: N802
+        # Light theme gets a flat grey backdrop; dark keeps the palette-driven
+        # default. The scheme is re-read per paint so theme switches (menu or
+        # live OS change) are picked up without any extra event wiring.
+        if _is_light_theme():
+            painter.fillRect(rect, LIGHT_BG)
+        else:
+            super().drawBackground(painter, rect)
+
+    def event(self, e) -> bool:
+        # The backdrop decision is palette/scheme-driven (decision 18); a
+        # palette/style change means it may have flipped, so repaint.
+        if e.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self.viewport().update()
+        return super().event(e)
 
     # -- loading -------------------------------------------------------------
     def load(self, path: str | Path) -> None:
