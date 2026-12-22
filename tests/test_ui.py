@@ -523,6 +523,7 @@ def _export_opts(dst):
         "downscale": False,
         "cap": None,
         "dst_dir": dst,
+        "passthrough": False,
     }
 
 
@@ -848,6 +849,7 @@ def test_export_all_scope_snapshots_at_click(qapp, tmp_path, monkeypatch):
             "downscale": False,
             "cap": None,
             "dst_dir": dst,
+            "passthrough": False,
         },
     )
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))

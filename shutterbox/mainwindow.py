@@ -119,6 +119,7 @@ class _ExportFileJob(QRunnable):
                 quality=self._opts["quality"],
                 downscale_on=self._opts["downscale"],
                 cap=self._opts["cap"],
+                passthrough=self._opts["passthrough"],
             )
         except Exception as exc:  # ExportError and anything else
             self._signals.file_failed.emit(self._index, self._src, str(exc))

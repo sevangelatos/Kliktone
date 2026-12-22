@@ -64,6 +64,7 @@ Shutterbox provides precise tools to fix the look of your photos:
 When you are ready to save your work:
 - **Batch Export**: Save a single photo, a selection, or the entire folder (or just your favorites).
 - **Formats**: Export as high-quality JPEGs or HEICs.
+- **Passthrough**: Photos you have not edited are copied without changes. Export is faster and keeps full quality.
 - **Keep Metadata**: Your original EXIF data (camera model, lens, date, etc.) is carried over to the exported file.
 - **Resizing**: Optionally downscale images to common sizes (e.g., 2048px) during export.
 

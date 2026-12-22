@@ -3,6 +3,8 @@
 Defaults switch quality with format (JPEG 90 / HEIC 50). The destination
 folder is remembered in QSettings; the initial value is ``<photo-dir>/exports/``.
 Presets set the "largest side" cap; Original disables downscaling.
+Passthrough copies unedited JPEGs byte-for-byte instead of re-encoding;
+it is remembered in QSettings and disabled by HEIC output or downscale.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from PySide6.QtWidgets import (
 from .exporter import PRESET_CAPS
 
 _LAST_DIR_KEY = "export/last_dir"
+_PASSTHROUGH_KEY = "export/passthrough"
 _PRESET_NAMES = ("Original", "6000", "4096", "2048", "1024", "Custom")
 
 
@@ -79,6 +82,13 @@ class ExportDialog(QDialog):
         dl.addWidget(self._presets)
         dl.addStretch(1)
 
+        # Byte-for-byte copy for unedited JPEGs; remembered between exports.
+        self._passthrough = QCheckBox("Passthrough (copy unedited JPEGs)")
+        self._passthrough.setChecked(
+            str(QSettings().value(_PASSTHROUGH_KEY, False)).lower()
+            in ("true", "1", "yes", "on")
+        )
+
         self._dest = QLineEdit()
         last = QSettings().value(_LAST_DIR_KEY, "")
         initial = str(last) if last else str(self._src.parent / "exports")
@@ -101,15 +111,19 @@ class ExportDialog(QDialog):
         form.addRow("Format:", fmt_row)
         form.addRow("Quality:", self._quality)
         form.addRow("Downscale:", down_row)
+        form.addRow("", self._passthrough)
         form.addRow("Destination:", dest_row)
 
         outer = QVBoxLayout(self)
         outer.addLayout(form)
         outer.addWidget(buttons)
 
+        self._apply_passthrough_compatibility()
+
     # -- handlers ---------------------------------------------------------------
     def _on_format_changed(self) -> None:
         self._quality.setValue(50 if self._rb_heic.isChecked() else 90)
+        self._apply_passthrough_compatibility()
 
     def _on_downscale_toggled(self, on: bool) -> None:
         self._cap.setEnabled(on)
@@ -117,6 +131,7 @@ class ExportDialog(QDialog):
         if on and self._presets.currentText() == "Original":
             # "Original" means no downscale; keep label and state consistent
             self._presets.setCurrentText("Custom")
+        self._apply_passthrough_compatibility()
 
     def _on_cap_changed(self, _value: int) -> None:
         if self._presets.currentText() != "Custom":
@@ -135,6 +150,16 @@ class ExportDialog(QDialog):
             self._cap.setValue(cap)
             self._cap.blockSignals(False)
 
+    def _apply_passthrough_compatibility(self) -> None:
+        """Passthrough needs the plain JPEG path: HEIC output or the
+        downscale pipeline force a re-encode, so un-tick and grey out
+        until the state is compatible again. Quality is never disabled -
+        edited files in the same batch still encode at that quality."""
+        compatible = self._rb_jpeg.isChecked() and not self._downscale.isChecked()
+        if not compatible:
+            self._passthrough.setChecked(False)
+        self._passthrough.setEnabled(compatible)
+
     def _on_browse(self) -> None:
         directory = QFileDialog.getExistingDirectory(
             self, "Export destination", self._dest.text() or str(self._src.parent)
@@ -143,6 +168,10 @@ class ExportDialog(QDialog):
             self._dest.setText(directory)
 
     # -- results ------------------------------------------------------------------
+    def accept(self) -> None:
+        QSettings().setValue(_PASSTHROUGH_KEY, self._passthrough.isChecked())
+        super().accept()
+
     def values(self) -> dict:
         downscale = self._downscale.isChecked()
         return {
@@ -151,6 +180,7 @@ class ExportDialog(QDialog):
             "downscale": downscale,
             "cap": self._cap.value() if downscale else None,
             "dst_dir": Path(self._dest.text()),
+            "passthrough": self._passthrough.isChecked(),
         }
 
     def remember_destination(self) -> None:

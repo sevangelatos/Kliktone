@@ -338,7 +338,7 @@ def test_export_while_picker_armed(qapp, monkeypatch):
     monkeypatch.setattr(
         ExportDialog, "values", lambda self: {
             "fmt": "JPEG", "quality": 90, "downscale": False, "cap": None,
-            "dst_dir": dst,
+            "dst_dir": dst, "passthrough": False,
         }
     )
     monkeypatch.setattr(ExportDialog, "remember_destination", lambda self: None)
@@ -360,6 +360,84 @@ def test_dialog_preset_downscale_consistency(qapp):
     QApplication.processEvents()
     assert not dlg._downscale.isChecked()
     assert not dlg._cap.isEnabled()
+
+
+def _reset_passthrough_setting():
+    QSettings().remove("export/passthrough")
+    QSettings().sync()
+
+
+def test_dialog_passthrough_defaults_and_quality_stays_enabled(qapp):
+    _reset_passthrough_setting()
+    dlg = ExportDialog("/tmp/x/photo.jpg")
+    assert not dlg._passthrough.isChecked()
+    assert dlg._passthrough.isEnabled()
+
+    dlg._passthrough.setChecked(True)
+    assert dlg.values()["passthrough"] is True
+    # Quality stays enabled: edited files in the same batch still encode.
+    assert dlg._quality.isEnabled()
+    _reset_passthrough_setting()
+
+
+def test_dialog_passthrough_compatibility_states(qapp):
+    _reset_passthrough_setting()
+    dlg = ExportDialog("/tmp/x/photo.jpg")
+
+    # HEIC output is incompatible.
+    dlg._passthrough.setChecked(True)
+    dlg._rb_heic.setChecked(True)
+    QApplication.processEvents()
+    assert not dlg._passthrough.isChecked()
+    assert not dlg._passthrough.isEnabled()
+
+    # Back to JPEG: enabled again, but un-ticked.
+    dlg._rb_jpeg.setChecked(True)
+    QApplication.processEvents()
+    assert dlg._passthrough.isEnabled()
+    assert not dlg._passthrough.isChecked()
+
+    # Downscale is incompatible; unticking re-enables (un-ticked).
+    dlg._passthrough.setChecked(True)
+    dlg._downscale.setChecked(True)
+    QApplication.processEvents()
+    assert not dlg._passthrough.isChecked()
+    assert not dlg._passthrough.isEnabled()
+    dlg._downscale.setChecked(False)
+    QApplication.processEvents()
+    assert dlg._passthrough.isEnabled()
+    assert not dlg._passthrough.isChecked()
+
+    # A preset that ticks Downscale disables it; "Original" re-enables.
+    dlg._passthrough.setChecked(True)
+    dlg._presets.setCurrentText("2048")
+    QApplication.processEvents()
+    assert dlg._downscale.isChecked()
+    assert not dlg._passthrough.isChecked()
+    assert not dlg._passthrough.isEnabled()
+    dlg._presets.setCurrentText("Original")
+    QApplication.processEvents()
+    assert not dlg._downscale.isChecked()
+    assert dlg._passthrough.isEnabled()
+    assert not dlg._passthrough.isChecked()
+    _reset_passthrough_setting()
+
+
+def test_dialog_passthrough_persists_on_accept(qapp):
+    _reset_passthrough_setting()
+    dlg = ExportDialog("/tmp/x/photo.jpg")
+    assert not dlg._passthrough.isChecked()
+
+    dlg._passthrough.setChecked(True)
+    dlg.accept()
+    dlg2 = ExportDialog("/tmp/x/photo.jpg")
+    assert dlg2._passthrough.isChecked()
+
+    dlg2._passthrough.setChecked(False)
+    dlg2.accept()
+    dlg3 = ExportDialog("/tmp/x/photo.jpg")
+    assert not dlg3._passthrough.isChecked()
+    _reset_passthrough_setting()
 
 
 def test_export_into_scan_dir_refreshes_list(qapp):
@@ -389,6 +467,7 @@ def _opts(dst) -> dict:
         "quality": 90,
         "downscale": False,
         "cap": None,
+        "passthrough": False,
     }
 
 
@@ -438,6 +517,23 @@ def test_batch_reset_clears_selection_with_per_target_undo(qapp):
     # one undo entry per target: every stack can step back
     for name in ("a.jpg", "b.jpg", "c.jpg"):
         assert win._stacks[str(d / name)].can_undo
+
+
+def test_export_batch_passthrough_mixed(qapp, tmp_path):
+    # Unedited a.jpg copies byte-for-byte; edited b.jpg re-encodes.
+    win, d = _window_with(qapp, {"a.jpg": (160, 120, None), "b.jpg": (160, 120, None)})
+    save_sidecar(d / "b.jpg", Edits(exposure_ev=1.0))
+    summaries = _capture_summaries(win)
+    dst = tmp_path / "out"
+    opts = _opts(dst)
+    opts["passthrough"] = True
+    win._start_export_batch([str(d / "a.jpg"), str(d / "b.jpg")], opts)
+    assert _wait(lambda: not win._export_running)
+    report = summaries[0]
+    assert len(report["ok"]) == 2
+    assert not report["failures"]
+    assert (dst / "a.jpg").read_bytes() == (d / "a.jpg").read_bytes()
+    assert (dst / "b.jpg").read_bytes() != (d / "b.jpg").read_bytes()
 
 
 def test_export_selected_corrupt_file_summarised(qapp, tmp_path):
