@@ -27,13 +27,14 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
-from PySide6.QtCore import QObject, QEvent, QPoint, QRect, Qt, QThreadPool, QTimer, QRunnable, Signal
+from PySide6.QtCore import QObject, QEvent, QPoint, Qt, QThreadPool, QTimer, QRunnable, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsPixmapItem,
     QGraphicsScene,
     QGraphicsView,
+    QWidget,
 )
 
 from . import histogram
@@ -192,6 +193,38 @@ class _FullJob(QRunnable):
             pass  # widget gone at shutdown; worker must not raise
 
 
+class _HistOverlay(QWidget):
+    """Fixed histogram HUD, composited as a sibling stacked over the viewport.
+
+    Painting the histogram from the view's paintEvent into the viewport baked
+    it into the viewport's backing store, where scene scrolling/panning -
+    which blits and partially repaints that store - could smear or
+    double-expose it. As its own mouse-transparent child widget the overlay is
+    never touched by scene repaints; it simply stays stacked on top.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        # drag-pan and the picker must work straight through the overlay
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        # no opaque backdrop: the semi-transparent panel must let the image
+        # show through it
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setFixedSize(HIST_W, HIST_H)
+        self._pixmap: QPixmap | None = None
+
+    def set_pixmap(self, pm: QPixmap | None) -> None:
+        self._pixmap = pm
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if self._pixmap is None or self._pixmap.isNull():
+            return
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self._pixmap)
+        p.end()
+
+
 class Preview(QGraphicsView):
     zoom_changed = Signal(float)
     load_finished = Signal(str)
@@ -246,6 +279,33 @@ class Preview(QGraphicsView):
         self._hist_frame: np.ndarray | None = None
         self._hist_counts: np.ndarray | None = None
         self._hist_pixmap: QPixmap | None = None
+        # Fixed histogram HUD; see _HistOverlay for why it is not painted
+        # into the viewport.
+        self._hist_overlay = _HistOverlay(self)
+        self.viewport().installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        # The viewport is resized whenever the window resizes or a scrollbar
+        # appears/disappears on zoom; keep the overlay pinned to its corner.
+        if obj is self.viewport() and event.type() == QEvent.Type.Resize:
+            self._position_hist_overlay()
+        return super().eventFilter(obj, event)
+
+    def _position_hist_overlay(self) -> None:
+        ov = self._hist_overlay
+        if not (self._hist_enabled and self._hist_pixmap is not None):
+            ov.hide()
+            return
+        vp = self.viewport()
+        vpg = vp.geometry()
+        x = vpg.left() + vp.width() - HIST_MARGIN - HIST_W
+        y = vpg.top() + vp.height() - HIST_MARGIN - HIST_H
+        if x < vpg.left() or y < vpg.top():
+            ov.hide()  # viewport too small for the overlay
+            return
+        ov.move(x, y)
+        ov.raise_()
+        ov.show()
 
     def drawBackground(self, painter, rect) -> None:  # noqa: N802
         # Light theme gets a flat grey backdrop; dark keeps the palette-driven
@@ -369,59 +429,39 @@ class Preview(QGraphicsView):
     def set_histogram(self, enabled: bool) -> None:
         self._hist_enabled = bool(enabled)
         self._update_hist()
-        # the overlay paints from the view's paintEvent onto the viewport,
-        # which the viewport widget occludes: dirtying only the view can be
-        # clipped away onscreen, so dirty the viewport itself
-        self.viewport().update()
 
     def _update_hist(self) -> None:
         if not self._hist_enabled:
             self._hist_pixmap = None
-            return
-        frame = self._hist_frame
-        if frame is None and self._lin_proxy is not None:
-            frame = render(self._lin_proxy, self._edits)
-        if frame is None:
-            self._hist_counts = None
-            self._hist_pixmap = None
-            return
-        self._hist_frame = frame
-        self._hist_counts = histogram.rgb_counts(frame)
-        # Cache the render as a pixmap to avoid expensive polyline draws on every paintEvent
-        pm = QPixmap(HIST_W, HIST_H)
-        pm.fill(Qt.transparent)
-        p = QPainter(pm)
-        p.fillRect(0, 0, HIST_W, HIST_H, QColor(0, 0, 0, 110))
-        peak = max(1, int(self._hist_counts.max()))
-        for c in range(3):
-            p.setPen(QPen(QColor(*_HIST_COLORS[c]), 1))
-            pts = []
-            for i in range(self._hist_counts.shape[1]):
-                x = 1 + i * (HIST_W - 2) / (self._hist_counts.shape[1] - 1)
-                y = HIST_H - 1 - self._hist_counts[c, i] * (HIST_H - 2) / peak
-                pts.append(QPoint(int(round(x)), int(round(y))))
-            p.drawPolyline(pts)
-        p.end()
-        self._hist_pixmap = pm
-        # explicitly dirty the histogram area so it repaints even when the image doesn't overlap
-        vp = self.viewport()
-        left = vp.width() - HIST_MARGIN - HIST_W
-        top = vp.height() - HIST_MARGIN - HIST_H
-        vp.update(QRect(left, top, HIST_W, HIST_H))
-
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        pm = self._hist_pixmap if self._hist_enabled else None
-        if pm is None:
-            return
-        vp = self.viewport()
-        left = vp.width() - HIST_MARGIN - HIST_W
-        top = vp.height() - HIST_MARGIN - HIST_H
-        if left < 0 or top < 0:
-            return
-        p = QPainter(vp)
-        p.drawPixmap(left, top, pm)
-        p.end()
+        else:
+            frame = self._hist_frame
+            if frame is None and self._lin_proxy is not None:
+                frame = render(self._lin_proxy, self._edits)
+            if frame is None:
+                self._hist_counts = None
+                self._hist_pixmap = None
+            else:
+                self._hist_frame = frame
+                self._hist_counts = histogram.rgb_counts(frame)
+                # Cache the render as a pixmap: the overlay widget blits it on
+                # repaint instead of redrawing every polyline each time.
+                pm = QPixmap(HIST_W, HIST_H)
+                pm.fill(Qt.transparent)
+                p = QPainter(pm)
+                p.fillRect(0, 0, HIST_W, HIST_H, QColor(0, 0, 0, 110))
+                peak = max(1, int(self._hist_counts.max()))
+                for c in range(3):
+                    p.setPen(QPen(QColor(*_HIST_COLORS[c]), 1))
+                    pts = []
+                    for i in range(self._hist_counts.shape[1]):
+                        x = 1 + i * (HIST_W - 2) / (self._hist_counts.shape[1] - 1)
+                        y = HIST_H - 1 - self._hist_counts[c, i] * (HIST_H - 2) / peak
+                        pts.append(QPoint(int(round(x)), int(round(y))))
+                    p.drawPolyline(pts)
+                p.end()
+                self._hist_pixmap = pm
+        self._hist_overlay.set_pixmap(self._hist_pixmap)
+        self._position_hist_overlay()
 
     def _maybe_request_full(self, debounce: bool) -> None:
         warm = self._full_pixmap is not None

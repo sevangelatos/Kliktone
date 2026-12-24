@@ -747,32 +747,36 @@ def _img_bytes(img):
     return bytes(img.convertToFormat(QImage.Format_RGB32).constBits())
 
 
-def test_histogram_toggle_repaints_the_viewport(qapp, tmp_path):
-    """Toggling the overlay must schedule a viewport repaint.
+def test_histogram_overlay_is_fixed_during_scroll(qapp, tmp_path):
+    """The histogram overlay shows/hides with the toggle and stays pinned to
+    the viewport corner while the scene scrolls beneath it.
 
-    The overlay paints from the view's paintEvent onto the viewport, which
-    occludes it, so dirtying only the view left the corner stale until some
-    other event (a resize) repainted the viewport.
+    It used to be painted from the view's paintEvent into the viewport's
+    backing store, so panning a zoomed view smeared and double-exposed it.
+    It is now a child widget stacked over the viewport: enabling shows that
+    widget, disabling hides it, and scrolling the scene must leave it fixed.
     """
-    from PySide6.QtCore import QObject
-
-    win = _window3(qapp, tmp_path)
-    prev = win._preview
-    vp = prev.viewport()
-    QApplication.processEvents()  # flush pending setup paints
-    painted = []
-
-    class Counter(QObject):
-        def eventFilter(self, obj, ev):
-            if ev.type() == QEvent.Paint:
-                painted.append(obj)
-            return False
-
-    counter = Counter()  # kept alive: the filter dies with its Python owner
-    vp.installEventFilter(counter)
-    win._act_histo.setChecked(True)
+    prev, _src = _loaded_preview(qapp, tmp_path, 500, 400)
+    prev.resize(400, 300)
+    prev.set_zoom_100()  # image now larger than the view -> scrollbars appear
     QApplication.processEvents()
-    assert vp in painted, "toggle must repaint the viewport without a resize"
+
+    assert not prev._hist_overlay.isVisible(), "histogram starts hidden"
+    prev.set_histogram(True)
+    QApplication.processEvents()
+    assert prev._hist_overlay.isVisible(), "enabling must show the overlay"
+
+    pos_before = prev._hist_overlay.pos()
+    prev.horizontalScrollBar().setValue(40)
+    prev.verticalScrollBar().setValue(30)
+    QApplication.processEvents()
+    assert prev._hist_overlay.isVisible(), "overlay survives scrolling"
+    assert prev._hist_overlay.pos() == pos_before, \
+        "overlay must stay pinned, not scroll with the image"
+
+    prev.set_histogram(False)
+    QApplication.processEvents()
+    assert not prev._hist_overlay.isVisible(), "disabling must hide the overlay"
 
 
 def test_sidecar_favorite_round_trip(tmp_path):
