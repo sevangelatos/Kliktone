@@ -822,12 +822,15 @@ class MainWindow(QMainWindow):
         self._rebuild_recent_menu()
 
     def _on_open_folder(self) -> None:
-        # Sane start: the last folder we opened, else the user's home dir -
-        # never the process CWD, which is meaningless in a GUI.
-        start = str(Path.home())
-        last = QSettings().value(LAST_DIR_KEY, "")
-        if last and Path(str(last)).is_dir():
-            start = str(last)
+        # Start where the user is working: the folder currently open, else the
+        # home dir - never the process CWD, which is meaningless in a GUI.
+        # _scan_dir is set by every open path (command line, the recent-folders
+        # menu, this picker), so it reflects the live context no matter how the
+        # current folder got there.
+        if self._scan_dir is not None and Path(self._scan_dir).is_dir():
+            start = str(self._scan_dir)
+        else:
+            start = str(Path.home())
         directory = QFileDialog.getExistingDirectory(self, "Open folder", start)
         if directory:
             self.open_directory(directory)

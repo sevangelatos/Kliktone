@@ -568,13 +568,10 @@ def test_clear_recent_dirs(qapp, tmp_path):
     _reset_recent_dirs()
 
 
-def test_open_folder_starts_at_home_without_history(qapp, monkeypatch):
-    # no remembered last dir -> the picker opens at the home dir, not CWD
+def test_open_folder_starts_at_home_when_nothing_open(qapp, monkeypatch):
+    # nothing open -> the picker opens at the home dir, not the process CWD
     from PySide6.QtWidgets import QFileDialog
-    from shutterbox.mainwindow import LAST_DIR_KEY
 
-    QSettings().remove(LAST_DIR_KEY)
-    QSettings().sync()
     captured: dict = {}
 
     def fake_getdir(parent, title, directory=""):
@@ -585,6 +582,23 @@ def test_open_folder_starts_at_home_without_history(qapp, monkeypatch):
     win = MainWindow()
     win._on_open_folder()
     assert captured["start"] == str(Path.home())
+
+
+def test_open_folder_starts_at_current_dir(qapp, tmp_path, monkeypatch):
+    # a folder is open -> the picker starts there, however it was opened
+    from PySide6.QtWidgets import QFileDialog
+
+    captured: dict = {}
+
+    def fake_getdir(parent, title, directory=""):
+        captured["start"] = directory
+        return ""  # user cancels
+
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", fake_getdir)
+    win = MainWindow()
+    win._scan_dir = tmp_path  # the folder currently open
+    win._on_open_folder()
+    assert captured["start"] == str(tmp_path)
 
 
 def _click_label(win, label, button=Qt.LeftButton):
