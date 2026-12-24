@@ -184,6 +184,57 @@ def test_full_res_is_demand_only(qapp, tmp_path, monkeypatch):
     prev.close()
 
 
+def test_stale_full_completion_keeps_inflight(qapp, tmp_path, monkeypatch):
+    """Regression: a full-res job landing with a stale edits_gen cleared
+    _full_inflight even though a newer job for the same gen was still in
+    flight; the next request then started a duplicate render of the same
+    snapshot (both landed, the second re-showing identical pixels)."""
+    src = _layered_jpeg(tmp_path, monkeypatch)
+    prev = Preview()
+    prev.resize(800, 600)
+    prev.show()
+    prev.load(str(src))
+    assert _wait(lambda: prev._lin_full is not None)
+
+    # capture jobs instead of running them, so completions are driven by
+    # hand and the test stays deterministic
+    started: list = []
+
+    class _FakePool:
+        @staticmethod
+        def globalInstance():
+            return _FakePool()
+
+        def start(self, job):
+            started.append(job)
+
+    monkeypatch.setattr("shutterbox.preview.QThreadPool", _FakePool)
+
+    prev._request_full()  # job A for the current snapshot
+    assert len(started) == 1
+    inflight_a = prev._full_inflight
+
+    # an edit during the render: job B for the newer snapshot supersedes A
+    prev.set_edits(Edits(exposure_ev=1.0 / 3.0))
+    prev._request_full()
+    assert len(started) == 2
+    inflight_b = prev._full_inflight
+    assert inflight_b != inflight_a
+
+    # job A lands with its stale edits_gen: its result is dropped, and the
+    # in-flight marker must survive for job B
+    h, w = prev._lin_full.shape[:2]
+    prev._on_full(prev._gen, inflight_a[1], np.full((h, w, 3), 128, np.uint8))
+    assert (
+        prev._full_inflight == inflight_b
+    ), "stale completion cleared the in-flight job"
+
+    # the next request dedupes against B instead of starting a duplicate
+    prev._request_full()
+    assert len(started) == 2, "a duplicate render of the in-flight snapshot started"
+    prev.close()
+
+
 def test_deep_zoom_out_then_in_restores_full(qapp, tmp_path, monkeypatch):
     """Regression: deep zoom-out culls the full-res buffer; the next demand
     past the proxy scale must re-decode it instead of dead-ending on the

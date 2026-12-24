@@ -338,7 +338,10 @@ class Preview(QGraphicsView):
         self.load_finished.emit(self._path or "")
 
     def _on_full(self, gen: int, edits_gen: int, arr: object) -> None:
-        if self._full_inflight is not None and self._full_inflight[0] == gen:
+        # Only the job that set the marker clears it: a stale completion
+        # (same gen, older edits_gen) must not un-mark a newer job still in
+        # flight, or the next request starts a duplicate render.
+        if self._full_inflight == (gen, edits_gen):
             self._full_inflight = None
         if gen != self._gen:
             return
