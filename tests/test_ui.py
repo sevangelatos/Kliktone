@@ -525,7 +525,7 @@ def test_recent_dirs_menu_is_empty_until_shown(qapp, tmp_path):
     win.open_directory(tmp_path)  # records the folder, leaves the menu empty
     assert win._recent_menu.actions() == []
     win._recent_menu.aboutToShow.emit()  # showing it populates from storage
-    assert tmp_path.name in [a.text() for a in win._recent_menu.actions()]
+    assert str(tmp_path) in [a.text() for a in win._recent_menu.actions()]
     _reset_recent_dirs()
 
 
@@ -543,13 +543,14 @@ def test_recent_dirs_order_dedup_and_open(qapp, tmp_path):
 
     win._rebuild_recent_menu()
     acts = win._recent_menu.actions()
+    # Menu entries show the entire folder path.
     labels = [a.text() for a in acts]
-    assert "A" in labels and "B" in labels and "Clear List" in labels
+    assert str(dirA) in labels and str(dirB) in labels and "Clear List" in labels
     # the folder that is currently open is checked
-    assert [a.text() for a in acts if a.isCheckable() and a.isChecked()] == ["A"]
+    assert [a.text() for a in acts if a.isCheckable() and a.isChecked()] == [str(dirA)]
     # choosing B from the menu opens folder B
     for a in acts:
-        if a.text() == "B":
+        if a.text() == str(dirB):
             a.trigger()
             break
     assert str(win._scan_dir) == str(dirB)

@@ -778,15 +778,6 @@ class MainWindow(QMainWindow):
             self._write_recent_dirs(existing)
         return existing
 
-    @staticmethod
-    def _recent_label(dirs: list[str], d: str) -> str:
-        # Show the folder name; disambiguate duplicates with the parent name.
-        name = Path(d).name or d
-        if sum(1 for x in dirs if Path(x).name == name) > 1:
-            parent = Path(d).parent.name
-            return f"{parent}{os.sep}{name}" if parent else name
-        return name
-
     def _rebuild_recent_menu(self) -> None:
         """Repopulate the Open Recent submenu from the stored list."""
         self._recent_menu.clear()
@@ -799,8 +790,7 @@ class MainWindow(QMainWindow):
             os.path.normcase(str(self._scan_dir)) if self._scan_dir is not None else None
         )
         for d in dirs:
-            act = self._recent_menu.addAction(self._recent_label(dirs, d))
-            act.setToolTip(d)
+            act = self._recent_menu.addAction(d)  # show the entire path
             if current is not None and os.path.normcase(d) == current:
                 act.setCheckable(True)
                 act.setChecked(True)
