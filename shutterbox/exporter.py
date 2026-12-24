@@ -198,6 +198,18 @@ def collision_path(path: Path) -> Path:
         n += 1
 
 
+def resolve_destination(dst_dir: Path, filename: str, overwrite: bool = False) -> Path:
+    """Target path for an export: overwrite the exact name, else de-collide.
+
+    With ``overwrite`` the destination keeps ``filename`` and any existing
+    file there is replaced -- the caller's explicit overwrite request. The
+    default (False) keeps the historic behaviour of adding a -2, -3, ...
+    suffix so an existing file is never clobbered.
+    """
+    target = dst_dir / filename
+    return target if overwrite else collision_path(target)
+
+
 def _encode(arr: np.ndarray, dst: Path, fmt: str, quality: int) -> None:
     img = Image.fromarray(arr)
     fd, tmp = tempfile.mkstemp(dir=str(dst.parent), suffix=".part")
@@ -255,15 +267,16 @@ def _metadata_pass(dst: Path, src: Path, w: int, h: int) -> None:
         raise ExportError(f"exiftool metadata pass failed: {detail}")
 
 
-def _passthrough_copy(src: Path, dst_dir: Path) -> Path:
+def _passthrough_copy(src: Path, dst_dir: Path, overwrite: bool = False) -> Path:
     """Byte-for-byte copy of an unedited JPEG (no re-encode).
 
     The destination mtime is stamped from the capture time when the header
     carries one — piexif read only, because spawning exiftool per file
     would defeat the point of passthrough; otherwise the source mtime is
-    kept (copy2). Same .part + replace atomicity as _encode.
+    kept (copy2). Same .part + replace atomicity as _encode. With
+    ``overwrite`` an existing destination is replaced, not suffixed.
     """
-    dst = collision_path(dst_dir / f"{src.stem}.jpg")
+    dst = resolve_destination(dst_dir, f"{src.stem}.jpg", overwrite)
     fd, tmp = tempfile.mkstemp(dir=str(dst_dir), suffix=".part")
     os.close(fd)
     try:
@@ -289,6 +302,7 @@ def export(
     downscale_on: bool = False,
     cap: int | None = None,
     passthrough: bool = False,
+    overwrite: bool = False,
 ) -> Path:
     """Export one image; returns the written path. Raises ExportError."""
     if not exiftool_available():
@@ -317,7 +331,7 @@ def export(
         # lossless). Non-JPEG sources (a HEIC in a mixed folder) fall
         # through to the normal path — a byte copy into .jpg would be
         # unviewable.
-        return _passthrough_copy(src, dst_dir)
+        return _passthrough_copy(src, dst_dir, overwrite)
     try:
         arr = rendered_array(src, edits)
     except Exception as exc:
@@ -327,7 +341,7 @@ def export(
     if quality is None:
         quality = HEIC_DEFAULT_QUALITY if fmt == "HEIC" else JPEG_DEFAULT_QUALITY
     ext = ".heic" if fmt == "HEIC" else ".jpg"
-    dst = collision_path(dst_dir / f"{src.stem}{ext}")
+    dst = resolve_destination(dst_dir, f"{src.stem}{ext}", overwrite)
 
     try:
         _encode(arr, dst, fmt, quality)

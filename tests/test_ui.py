@@ -512,6 +512,81 @@ def test_every_action_has_menu_entry_and_shortcut(qapp):
             assert act.shortcuts(), f"{name} has no shortcut"
 
 
+def _reset_recent_dirs():
+    QSettings().remove("ui/recent_dirs")
+    QSettings().sync()
+
+
+def test_recent_dirs_menu_is_empty_until_shown(qapp, tmp_path):
+    # A fresh window's Open Recent submenu must stay empty until it is
+    # shown, so menu enumeration never trips over these dynamic actions.
+    _reset_recent_dirs()
+    win = MainWindow()
+    win.open_directory(tmp_path)  # records the folder, leaves the menu empty
+    assert win._recent_menu.actions() == []
+    win._recent_menu.aboutToShow.emit()  # showing it populates from storage
+    assert tmp_path.name in [a.text() for a in win._recent_menu.actions()]
+    _reset_recent_dirs()
+
+
+def test_recent_dirs_order_dedup_and_open(qapp, tmp_path):
+    _reset_recent_dirs()
+    win = MainWindow()
+    dirA = tmp_path / "A"
+    dirB = tmp_path / "B"
+    dirA.mkdir()
+    dirB.mkdir()
+    win.open_directory(dirA)
+    win.open_directory(dirB)
+    win.open_directory(dirA)  # re-open A: moves to the front, no duplicate
+    assert win._load_recent_dirs() == [str(dirA), str(dirB)]
+
+    win._rebuild_recent_menu()
+    acts = win._recent_menu.actions()
+    labels = [a.text() for a in acts]
+    assert "A" in labels and "B" in labels and "Clear List" in labels
+    # the folder that is currently open is checked
+    assert [a.text() for a in acts if a.isCheckable() and a.isChecked()] == ["A"]
+    # choosing B from the menu opens folder B
+    for a in acts:
+        if a.text() == "B":
+            a.trigger()
+            break
+    assert str(win._scan_dir) == str(dirB)
+    _reset_recent_dirs()
+
+
+def test_clear_recent_dirs(qapp, tmp_path):
+    _reset_recent_dirs()
+    win = MainWindow()
+    win.open_directory(tmp_path)
+    assert win._load_recent_dirs()
+    win._clear_recent_dirs()
+    assert win._load_recent_dirs() == []
+    win._rebuild_recent_menu()
+    assert [a.text() for a in win._recent_menu.actions()] == ["(no recent folders)"]
+    _reset_recent_dirs()
+
+
+def test_open_folder_starts_at_home_without_history(qapp, monkeypatch):
+    # no remembered last dir -> the picker opens at the home dir, not CWD
+    from PySide6.QtWidgets import QFileDialog
+    from shutterbox.mainwindow import LAST_DIR_KEY
+
+    QSettings().remove(LAST_DIR_KEY)
+    QSettings().sync()
+    captured: dict = {}
+
+    def fake_getdir(parent, title, directory=""):
+        captured["start"] = directory
+        return ""  # user cancels
+
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", fake_getdir)
+    win = MainWindow()
+    win._on_open_folder()
+    assert captured["start"] == str(Path.home())
+
+
 def _click_label(win, label, button=Qt.LeftButton):
     from PySide6.QtGui import QMouseEvent
     from PySide6.QtCore import QEvent

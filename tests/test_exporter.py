@@ -107,6 +107,32 @@ def test_collision_suffix(tmp_path):
     assert second.name == "a-2.jpg"
 
 
+def test_overwrite_replaces_existing_jpeg(tmp_path):
+    # overwrite=True keeps the destination name and replaces whatever is
+    # there; the default path (test_collision_suffix) still suffixes.
+    src = _src_jpeg(tmp_path / "a.jpg")
+    dst = tmp_path / "out"
+    dst.mkdir()
+    (dst / "a.jpg").write_bytes(b"existing")
+
+    out = exporter.export(src, dst, overwrite=True)
+    assert out == dst / "a.jpg"
+    assert out.read_bytes() != b"existing"  # the old bytes were replaced
+    assert not (dst / "a-2.jpg").exists()   # nothing was suffixed
+
+
+def test_overwrite_passthrough_replaces_existing(tmp_path):
+    # the byte-for-byte copy path honours overwrite the same way.
+    src = _src_jpeg(tmp_path / "a.jpg", 64, 48)
+    dst = tmp_path / "out"
+    dst.mkdir()
+    (dst / "a.jpg").write_bytes(b"existing")
+
+    out = exporter.export(src, dst, passthrough=True, overwrite=True)
+    assert out.name == "a.jpg"
+    assert out.read_bytes() == src.read_bytes()
+
+
 def test_heic_export(tmp_path):
     src = _src_jpeg(tmp_path / "h.jpg", capture="2021:06:07 08:09:10")
     out = exporter.export(src, tmp_path / "out", fmt="HEIC", quality=50)

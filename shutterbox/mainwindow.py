@@ -17,6 +17,7 @@ thread and carries metadata via exiftool (Probe 2).
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 from pathlib import Path
 
@@ -76,6 +77,8 @@ from .trash import TrashError, trash_paths
 from .undo import UndoStack
 
 LAST_DIR_KEY = "ui/last_dir"
+RECENT_DIRS_KEY = "ui/recent_dirs"
+MAX_RECENT_DIRS = 12
 
 
 def _fmt_val(val: float, suffix: str, prec: int = 0) -> str:
@@ -120,6 +123,7 @@ class _ExportFileJob(QRunnable):
                 downscale_on=self._opts["downscale"],
                 cap=self._opts["cap"],
                 passthrough=self._opts["passthrough"],
+                overwrite=self._opts.get("overwrite", False),
             )
         except Exception as exc:  # ExportError and anything else
             self._signals.file_failed.emit(self._index, self._src, str(exc))
@@ -462,7 +466,13 @@ class MainWindow(QMainWindow):
 
         menubar = self.menuBar()
         m_file = menubar.addMenu("&File")
-        m_file.addActions([self._act_open, self._act_reveal, self._act_export, self._act_export_sel])
+        m_file.addAction(self._act_open)
+        # Recent folders are filled in lazily by aboutToShow: a freshly built
+        # window has an empty submenu (so menu-enumeration tests stay honest)
+        # and the list always reflects this session's opened folders.
+        self._recent_menu = m_file.addMenu("Open &Recent")
+        self._recent_menu.aboutToShow.connect(self._rebuild_recent_menu)
+        m_file.addActions([self._act_reveal, self._act_export, self._act_export_sel])
         m_file.addSeparator()
         m_file.addAction(self._act_quit)
         m_edit = menubar.addMenu("&Edit")
@@ -730,8 +740,91 @@ class MainWindow(QMainWindow):
             self.open_image(target)
 
     # -- toolbar handlers ------------------------------------------------------------
+    # -- recent folders ---------------------------------------------------------
+    def _read_recent_dirs(self) -> list[str]:
+        """Raw stored recent-folder list (newest first), [] if unset/bad."""
+        raw = QSettings().value(RECENT_DIRS_KEY, "")
+        if not raw:
+            return []
+        try:
+            data = json.loads(str(raw))
+        except (ValueError, TypeError):
+            return []
+        if not isinstance(data, list):
+            return []
+        return [str(x) for x in data if x]
+
+    def _write_recent_dirs(self, dirs: list[str]) -> None:
+        QSettings().setValue(RECENT_DIRS_KEY, json.dumps(dirs))
+
+    @staticmethod
+    def _norm_dir(path) -> str:
+        # Separator/case-insensitive key for de-duplication (Windows paths).
+        return os.path.normcase(str(Path(path)))
+
+    def _remember_recent_dir(self, directory) -> None:
+        """Move ``directory`` to the front of the recent list and persist it."""
+        d = str(Path(directory))
+        key = self._norm_dir(d)
+        dirs = [x for x in self._read_recent_dirs() if self._norm_dir(x) != key]
+        dirs.insert(0, d)
+        self._write_recent_dirs(dirs[:MAX_RECENT_DIRS])
+
+    def _load_recent_dirs(self) -> list[str]:
+        """Recent folders that still exist; prunes any that vanished."""
+        dirs = self._read_recent_dirs()
+        existing = [d for d in dirs if Path(d).is_dir()]
+        if len(existing) != len(dirs):
+            self._write_recent_dirs(existing)
+        return existing
+
+    @staticmethod
+    def _recent_label(dirs: list[str], d: str) -> str:
+        # Show the folder name; disambiguate duplicates with the parent name.
+        name = Path(d).name or d
+        if sum(1 for x in dirs if Path(x).name == name) > 1:
+            parent = Path(d).parent.name
+            return f"{parent}{os.sep}{name}" if parent else name
+        return name
+
+    def _rebuild_recent_menu(self) -> None:
+        """Repopulate the Open Recent submenu from the stored list."""
+        self._recent_menu.clear()
+        dirs = self._load_recent_dirs()
+        if not dirs:
+            placeholder = self._recent_menu.addAction("(no recent folders)")
+            placeholder.setEnabled(False)
+            return
+        current = (
+            os.path.normcase(str(self._scan_dir)) if self._scan_dir is not None else None
+        )
+        for d in dirs:
+            act = self._recent_menu.addAction(self._recent_label(dirs, d))
+            act.setToolTip(d)
+            if current is not None and os.path.normcase(d) == current:
+                act.setCheckable(True)
+                act.setChecked(True)
+            act.triggered.connect(lambda _=False, dd=d: self._open_recent(dd))
+        self._recent_menu.addSeparator()
+        clear = self._recent_menu.addAction("Clear List")
+        clear.triggered.connect(self._clear_recent_dirs)
+
+    def _open_recent(self, directory: str) -> None:
+        if Path(directory).is_dir():
+            self.open_directory(directory)
+        else:
+            self._rebuild_recent_menu()
+            self.statusBar().showMessage(f"{directory} no longer exists", 6000)
+
+    def _clear_recent_dirs(self) -> None:
+        QSettings().remove(RECENT_DIRS_KEY)
+        QSettings().sync()
+        self._rebuild_recent_menu()
+
     def _on_open_folder(self) -> None:
-        start = ""
+        # Sane start: the last folder we opened, else the user's home dir -
+        # never the process CWD, which is meaningless in a GUI.
+        start = str(Path.home())
         last = QSettings().value(LAST_DIR_KEY, "")
         if last and Path(str(last)).is_dir():
             start = str(last)
@@ -749,6 +842,7 @@ class MainWindow(QMainWindow):
             return 0
         self._scan_dir = Path(directory)
         QSettings().setValue(LAST_DIR_KEY, str(directory))
+        self._remember_recent_dir(directory)
         if n == 0:
             self.statusBar().showMessage(f"no JPEGs found in {directory}", 8000)
             # nothing to select: drop the previous image's preview, edits and

@@ -1,14 +1,17 @@
 """Export dialog: format, quality, downscale + presets, destination.
 
 Defaults switch quality with format (JPEG 90 / HEIC 50). The destination
-folder is remembered in QSettings; the initial value is ``<photo-dir>/exports/``.
-Presets set the "largest side" cap; Original disables downscaling.
-Passthrough copies unedited JPEGs byte-for-byte instead of re-encoding;
-it is remembered in QSettings and disabled by HEIC output or downscale.
+folder is remembered per photo directory (and globally as a fallback); the
+initial value falls back to ``<photo-dir>/exports/``. Presets set the
+"largest side" cap; Original disables downscaling. Passthrough copies
+unedited JPEGs byte-for-byte instead of re-encoding; it is remembered in
+QSettings and disabled by HEIC output or downscale. Overwrite replaces an
+existing destination file instead of adding a -2, -3, ... suffix.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
@@ -34,7 +37,29 @@ from .exporter import PRESET_CAPS
 
 _LAST_DIR_KEY = "export/last_dir"
 _PASSTHROUGH_KEY = "export/passthrough"
+_PER_DIR_KEY = "export/per_dir"
 _PRESET_NAMES = ("Original", "6000", "4096", "2048", "1024", "Custom")
+
+
+def _load_per_dir() -> dict:
+    """Per-photo-directory export folders remembered from past exports.
+
+    Stored as a JSON ``{photo_dir: export_dir}`` map so the dialog can
+    pre-fill the destination with the folder this photo's directory was
+    last exported to, rather than always reusing the global last folder.
+    """
+    raw = QSettings().value(_PER_DIR_KEY, "")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(str(raw))
+    except (ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_per_dir(mapping: dict) -> None:
+    QSettings().setValue(_PER_DIR_KEY, json.dumps(mapping))
 
 
 class ExportDialog(QDialog):
@@ -42,6 +67,7 @@ class ExportDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"Export {Path(src).name}")
         self._src = Path(src)
+        self._photo_dir = self._src.parent
 
         self._rb_jpeg = QRadioButton("JPEG")
         self._rb_heic = QRadioButton("HEIC")
@@ -89,10 +115,16 @@ class ExportDialog(QDialog):
             in ("true", "1", "yes", "on")
         )
 
+        # Replace an existing destination file instead of suffixing it. A
+        # per-dialog choice: not persisted, so each export re-confirms.
+        self._overwrite = QCheckBox("Overwrite existing files")
+        self._overwrite.setToolTip(
+            "Replace a file of the same name already in the destination "
+            "folder instead of saving this export as 'name-2', 'name-3', ..."
+        )
+
         self._dest = QLineEdit()
-        last = QSettings().value(_LAST_DIR_KEY, "")
-        initial = str(last) if last else str(self._src.parent / "exports")
-        self._dest.setText(initial)
+        self._dest.setText(self._default_dest())
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._on_browse)
         dest_row = QWidget()
@@ -112,6 +144,7 @@ class ExportDialog(QDialog):
         form.addRow("Quality:", self._quality)
         form.addRow("Downscale:", down_row)
         form.addRow("", self._passthrough)
+        form.addRow("", self._overwrite)
         form.addRow("Destination:", dest_row)
 
         outer = QVBoxLayout(self)
@@ -160,6 +193,23 @@ class ExportDialog(QDialog):
             self._passthrough.setChecked(False)
         self._passthrough.setEnabled(compatible)
 
+    def _default_dest(self) -> str:
+        """Where the destination field should start.
+
+        Preference order: the folder remembered for THIS photo's directory
+        (per-directory memory), then the globally last-used folder, then a
+        sensible ``<photo-dir>/exports`` default. A remembered path is only
+        reused while it still exists, so a moved or deleted folder falls
+        through to the next choice instead of pointing at nothing.
+        """
+        remembered = _load_per_dir().get(str(self._photo_dir))
+        if remembered and Path(remembered).is_dir():
+            return str(remembered)
+        last = str(QSettings().value(_LAST_DIR_KEY, "") or "")
+        if last and Path(last).is_dir():
+            return last
+        return str(self._photo_dir / "exports")
+
     def _on_browse(self) -> None:
         directory = QFileDialog.getExistingDirectory(
             self, "Export destination", self._dest.text() or str(self._src.parent)
@@ -183,7 +233,15 @@ class ExportDialog(QDialog):
             "cap": self._cap.value() if downscale else None,
             "dst_dir": Path(self._dest.text() or str(self._src.parent)),
             "passthrough": self._passthrough.isChecked(),
+            "overwrite": self._overwrite.isChecked(),
         }
 
     def remember_destination(self) -> None:
-        QSettings().setValue(_LAST_DIR_KEY, str(self._dest.text()))
+        dest = self._dest.text()
+        QSettings().setValue(_LAST_DIR_KEY, dest)
+        # Remember this folder for THIS photo directory too, so re-opening
+        # the same folder restores its own last export destination.
+        if dest:
+            per_dir = _load_per_dir()
+            per_dir[str(self._photo_dir)] = dest
+            _save_per_dir(per_dir)

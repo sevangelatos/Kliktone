@@ -15,7 +15,7 @@ from PySide6.QtCore import QSettings, Qt
 
 from shutterbox import exifinfo
 from shutterbox import exporter
-from shutterbox.exportdialog import ExportDialog
+from shutterbox.exportdialog import ExportDialog, _load_per_dir
 from shutterbox.mainwindow import MainWindow
 from shutterbox.pipeline import (
     DEFAULT_EDITS,
@@ -53,6 +53,10 @@ def qapp(tmp_path_factory):
     app = QApplication.instance() or QApplication([])
     app.setOrganizationName("ShutterboxTests")
     app.setApplicationName("shutterbox-tests")
+    # Force the ini backend: the native registry backend is read-only in some
+    # CI/sandbox environments, which silently dropped writes (QSettings.status
+    # AccessError) and broke every persistence assertion that spans dialogs.
+    QSettings.setDefaultFormat(QSettings.IniFormat)
     QSettings.setPath(
         QSettings.IniFormat, QSettings.UserScope, str(tmp_path_factory.mktemp("qsettings3"))
     )
@@ -381,6 +385,86 @@ def test_dialog_empty_destination_falls_back_to_photo_dir(qapp):
     assert dlg.values()["dst_dir"] == Path("/tmp/x")
     dlg._dest.setText("/tmp/other")
     assert dlg.values()["dst_dir"] == Path("/tmp/other")
+
+
+def test_dialog_overwrite_defaults_off_and_reported(qapp):
+    # The overwrite box is an explicit per-export choice: off by default and
+    # surfaced through values() so the exporter can act on it.
+    dlg = ExportDialog("/tmp/x/photo.jpg")
+    assert not dlg._overwrite.isChecked()
+    assert dlg.values()["overwrite"] is False
+    dlg._overwrite.setChecked(True)
+    assert dlg.values()["overwrite"] is True
+
+
+def test_dialog_destination_remembered_per_photo_dir(qapp, tmp_path):
+    # Each photo directory remembers the folder it was last exported to, so
+    # re-opening a folder restores its OWN destination regardless of the
+    # globally-last folder.
+    QSettings().remove("export/per_dir")
+    QSettings().remove("export/last_dir")
+    QSettings().sync()
+    dirA = tmp_path / "A"
+    dirB = tmp_path / "B"
+    expA = tmp_path / "expA"
+    expB = tmp_path / "expB"
+    for d in (dirA, dirB, expA, expB):
+        d.mkdir()
+    keep: list = []
+
+    def mk(src):
+        d = ExportDialog(src)
+        keep.append(d)
+        return d
+
+    # first visit to a folder: a sane default (<photo-dir>/exports), not empty
+    assert mk(dirA / "p.jpg")._dest.text() == str(dirA / "exports")
+    # A exports to expA; B exports to expB
+    a = mk(dirA / "p.jpg")
+    a._dest.setText(str(expA))
+    a.remember_destination()
+    b = mk(dirB / "p.jpg")
+    b._dest.setText(str(expB))
+    b.remember_destination()
+    # re-opening each folder restores its own destination (global last is expB)
+    assert mk(dirA / "p.jpg")._dest.text() == str(expA)
+    assert mk(dirB / "p.jpg")._dest.text() == str(expB)
+    per_dir = _load_per_dir()
+    assert per_dir.get(str(dirA)) == str(expA)
+    assert per_dir.get(str(dirB)) == str(expB)
+
+    QSettings().remove("export/per_dir")
+    QSettings().remove("export/last_dir")
+    QSettings().sync()
+
+
+def test_export_job_forwards_overwrite_flag(tmp_path, monkeypatch):
+    # The dialog's overwrite choice reaches exporter.export through the worker
+    # job, and an opts dict without the key defaults to False (the helpers in
+    # this suite build opts that way). The job is driven directly rather than
+    # through _start_export_batch so the assertion does not depend on the
+    # thread pool actually scheduling.
+    from unittest import mock
+
+    from shutterbox.mainwindow import _ExportFileJob
+
+    dst = tmp_path / "out"
+    seen: list = []
+
+    def fake_export(src, **opts):
+        seen.append(opts.get("overwrite"))
+        return Path(opts["dst_dir"]) / Path(src).name
+
+    monkeypatch.setattr(exporter, "export", fake_export)
+    signals = mock.MagicMock()
+    signals.cancelled = False
+
+    _ExportFileJob(str(tmp_path / "a.jpg"), 0, {**_opts(dst), "overwrite": True}, signals).run()
+    assert seen == [True]
+
+    seen.clear()
+    _ExportFileJob(str(tmp_path / "a.jpg"), 0, _opts(dst), signals).run()  # no key
+    assert seen == [False]
 
 
 def _reset_passthrough_setting():
