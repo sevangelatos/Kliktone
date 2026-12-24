@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -57,6 +58,26 @@ def test_jpeg_export_metadata_dims_mtime(tmp_path):
     cap = exporter.capture_time(src)
     assert cap is not None
     assert abs(out.stat().st_mtime - cap) <= 2.0
+
+
+def test_capture_time_failure_does_not_fail_export(tmp_path, monkeypatch):
+    # the capture-time read runs after dst is written and metadata-complete;
+    # a failing exiftool there must not fail the export (its contract raises
+    # ExportError only) or invite a retry duplicate via collision_path
+    src = _src_jpeg(tmp_path / "a.jpg")  # no EXIF time: piexif misses
+    monkeypatch.setattr(meta, "capture_time", lambda _path: None)
+    real_run = subprocess.run
+
+    def run(cmd, **kwargs):
+        if "-DateTimeOriginal" in cmd and "-TagsFromFile" not in cmd:
+            raise subprocess.CalledProcessError(1, cmd)
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(exporter.subprocess, "run", run)
+    out = exporter.export(src, tmp_path / "out")
+    assert out.exists()
+    # the stamp never landed: the read failed before returning a time
+    assert time.time() - out.stat().st_mtime < 60
 
 
 def test_quality_honoured(tmp_path):

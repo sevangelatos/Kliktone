@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import types
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -156,6 +157,15 @@ def test_capture_time_fallback_uses_hardened_run(tmp_path, monkeypatch):
     else:
         assert "creationflags" not in kwargs
         assert cmd[-1] == str(p)
+
+
+def test_capture_time_tries_later_tags_before_giving_up(tmp_path, monkeypatch):
+    # exiftool emits one line per requested tag; an unparseable first line
+    # must not hide a parseable later one (CAPTURE_TAGS order)
+    p = _jpeg(tmp_path / "plain.jpg")  # no EXIF time: piexif misses, exiftool runs
+    rec = _RunRecorder(stdout="not-a-date\n2024:06:01 12:00:00\n")
+    monkeypatch.setattr(subprocess, "run", rec)
+    assert exporter.capture_time(p) == datetime(2024, 6, 1, 12, 0, 0).timestamp()
 
 
 def test_rotate_write_target_keeps_real_path(tmp_path, monkeypatch):

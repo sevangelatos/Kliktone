@@ -30,16 +30,23 @@ TIME_FORMATS = (
 
 
 def parse_capture_time(raw: str | bytes) -> float | None:
-    """EXIF datetime string to an epoch timestamp, or None."""
-    if isinstance(raw, bytes):
-        raw = raw.decode("ascii", "replace")
-    raw = raw.strip("\x00 ").strip()
+    """EXIF datetime string to an epoch timestamp, or None.
+
+    Unparseable input - a wrong type, or a date outside the platform's
+    timestamp range - also yields None rather than raising.
+    """
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("ascii", "replace")
+        raw = raw.strip("\x00 ").strip()
+    except AttributeError:
+        return None
     if not raw:
         return None
     for fmt in TIME_FORMATS:
         try:
             return datetime.strptime(raw, fmt).timestamp()
-        except ValueError:
+        except (ValueError, OverflowError, OSError):
             continue
     return None
 

@@ -83,7 +83,9 @@ def capture_time(path: str | Path) -> float | None:
         value = value.strip()
         if not value:
             continue
-        return meta.parse_capture_time(value)
+        parsed = meta.parse_capture_time(value)
+        if parsed is not None:
+            return parsed
     return None
 
 
@@ -336,7 +338,12 @@ def export(
     h, w = arr.shape[:2]
     _metadata_pass(dst, src, w, h)
 
-    ts = capture_time(src)
-    if ts is not None:
-        os.utime(dst, (ts, ts))
+    try:
+        ts = capture_time(src)
+        if ts is not None:
+            os.utime(dst, (ts, ts))
+    except Exception:
+        # the file is already written and metadata-complete: a failed
+        # stamp must not fail the export or invite a retry duplicate
+        pass
     return dst

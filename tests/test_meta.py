@@ -54,6 +54,15 @@ def test_capture_time_via_piexif(tmp_path):
     assert exporter.capture_time(path) == WANT_2020
 
 
+def test_parse_capture_time_tolerates_non_string_input():
+    # piexif can hand back None for a malformed tag value: a wrong type
+    # must yield None, not raise AttributeError
+    assert meta.parse_capture_time(None) is None
+    assert meta.parse_capture_time(123) is None
+    assert meta.parse_capture_time(b"2020:01:02 03:04:05") == WANT_2020
+    assert meta.parse_capture_time("2020:01:02 03:04:05") == WANT_2020
+
+
 def test_capture_batch_needs_no_exiftool(tmp_path, monkeypatch):
     a = _write_jpeg(tmp_path / "a.jpg", capture="2020:01:02 03:04:05")
     b = _write_jpeg(tmp_path / "b.jpg", capture="2021:06:07 08:09:10")
