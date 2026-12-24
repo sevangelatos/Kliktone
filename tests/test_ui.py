@@ -709,6 +709,36 @@ def test_favorite_survives_edit_commit_and_reset(qapp, tmp_path):
     assert raw["favorite"] is True, "reset edits keeps the favorite"
 
 
+def test_apply_to_selected_keeps_favorites_consistent(qapp, tmp_path):
+    # Regression: apply-to-selected read the favorite from the sidecar for
+    # stack-less targets but from the list's in-memory set for targets with
+    # a stack, so an externally changed star was honored for one target and
+    # clobbered for another in the same batch. The list's set is the single
+    # source: every target keeps the set's value.
+    from shutterbox.sidecar import load_full
+
+    win = _window3(qapp, tmp_path)
+    b, c = tmp_path / "b.jpg", tmp_path / "c.jpg"
+    win._list.select_row(0)  # current: a
+    win._list.item(1).setSelected(True)  # selected {a, b}
+    win._act_apply_sel.trigger()  # b gets a stack; c stays stack-less
+    assert str(b) in win._stacks and str(c) not in win._stacks
+
+    # an external tool stars both sidecars; the list's set does not know
+    for p in (b, c):
+        edits, _fav, _warn = load_full(p)
+        save_sidecar(p, edits, True)
+    assert load_full(b)[1] is True and load_full(c)[1] is True
+
+    win._list.select_row(0)  # current: a; selected {a, b, c}
+    win._list.item(1).setSelected(True)
+    win._list.item(2).setSelected(True)
+    win._act_apply_sel.trigger()  # targets [b, c]: b has a stack, c does not
+
+    assert load_full(b)[1] is False
+    assert load_full(c)[1] is False
+
+
 def test_filter_hides_non_favorites_and_moves_current(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     win._set_favorite(str(tmp_path / "c.jpg"), True)

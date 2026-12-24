@@ -504,6 +504,15 @@ class ImageList(QListWidget):
             return
         self._paint_item(item, qimg)
 
+    def is_favorite(self, path_str: str) -> bool:
+        """Whether the photo carries the star, per the list's in-memory set.
+
+        The set is the window's single favorite source: open_directory loads
+        it from the sidecars, refresh_marker resyncs a path after its sidecar
+        changed, and the toggles write through to disk immediately.
+        """
+        return path_str in self._favorite
+
     def mousePressEvent(self, event) -> None:  # noqa: N802
         path_str = self._badge_hit(event.position())
         if path_str is not None:

@@ -1001,12 +1001,14 @@ class MainWindow(QMainWindow):
         for target in targets:
             stack = self._stacks.get(target)
             if stack is None:
-                edits_t, fav_t, _warn = load_full(target)
+                edits_t, _fav, _warn = load_full(target)
                 stack = UndoStack()
                 stack.seed(edits_t)
                 self._stacks[target] = stack
-            else:
-                fav_t = target in self._list._favorite
+            # The list's in-memory set is the single favorite source for the
+            # whole batch (open_directory and refresh_marker keep it current),
+            # so every target's star follows the same freshness rule.
+            fav_t = self._list.is_favorite(target)
             stack.push(edits)
             try:
                 save_sidecar(target, stack.current, fav_t)
