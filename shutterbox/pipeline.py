@@ -33,7 +33,7 @@ K_MIN, K_MAX, K_STEP = 1750, 100000, 250
 # 5500 K is on the 250 K grid anchored at 1750 ((5500-1750) % 250 == 0);
 # wb_gains(K_DEFAULT, 0) == 1 exactly.
 K_DEFAULT = 5500
-TINT_MIN, TINT_MAX, TINT_STEP = -150, 150, 10
+TINT_MIN, TINT_MAX, TINT_STEP = -300, 300, 10
 # Tint acts as a green-channel gain: 1 - TINT_GREEN_SCALE * tint.
 # tint > 0 = magenta (green cut), tint < 0 = green (plan: WB direction).
 TINT_GREEN_SCALE = 0.002
@@ -563,7 +563,7 @@ def deviation_from_neutral(mean) -> float:
     return float(np.max(np.abs(np.asarray(mean, dtype=np.float64) / m - 1.0)))
 
 
-# The grid is built once, lazily: 394 K points x 31 tints = 12214 log-gain
+# The grid is built once, lazily: 394 K points x 61 tints = 24034 log-gain
 # rows. Inversion is a vectorised nearest-neighbour pass over it (measured
 # ~0.1-1 ms per call; the loop-scan it replaces cost ~50 ms).
 @functools.lru_cache(maxsize=1)
@@ -595,7 +595,7 @@ def invert_gains(gain) -> tuple[int, int]:
 
     Display only: the input is never modified and off-manifold gains keep
     their stored value (decision 2). Returns the grid point minimising the
-    squared log-gain error over the 394x31 grid.
+    squared log-gain error over the (K, tint) grid.
     """
     g = np.asarray(gain, dtype=np.float64)
     if g.shape != (3,) or not np.all(np.isfinite(g)) or np.any(g <= 0.0):

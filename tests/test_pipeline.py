@@ -114,13 +114,14 @@ def test_grid_snaps_and_clamps_at_1750_100000():
 
 
 def test_tint_unchanged():
-    assert (TINT_MIN, TINT_MAX, TINT_STEP) == (-150, 150, 10)
+    assert (TINT_MIN, TINT_MAX, TINT_STEP) == (-300, 300, 10)
+    steps = TINT_MAX // TINT_STEP + 1  # enough to reach and pass the clamp
     e = DEFAULT_EDITS
-    for _ in range(20):
+    for _ in range(steps):
         e = e.with_tint_steps(1)
     assert e.tint == TINT_MAX
     e2 = DEFAULT_EDITS
-    for _ in range(20):
+    for _ in range(steps):
         e2 = e2.with_tint_steps(-1)
     assert e2.tint == TINT_MIN
     assert DEFAULT_EDITS.with_tint_steps(-2).tint == -2 * TINT_STEP
@@ -149,8 +150,8 @@ def test_srgb_roundtrip():
 def test_wb_direction_luminance_and_finiteness():
     assert wb_gains(7000, 0)[0] > wb_gains(7000, 0)[2]  # warmer: R gain up
     assert wb_gains(3000, 0)[2] > wb_gains(3000, 0)[0]  # cooler: B gain up
-    assert wb_gains(5500, 150)[1] < wb_gains(5500, -150)[1]  # tint cuts green
-    for tint in (-150, 0, 150):
+    assert wb_gains(5500, TINT_MAX)[1] < wb_gains(5500, TINT_MIN)[1]  # tint cuts green
+    for tint in (TINT_MIN, 0, TINT_MAX):
         for k in range(K_MIN, K_MAX + 1, K_STEP):
             g = wb_gains(k, tint)
             assert np.all(np.isfinite(g)) and np.all(g > 0)
@@ -276,7 +277,9 @@ def test_invert_cost_under_5ms_on_full_grid():
     from shutterbox.pipeline import _grid_log_gains
 
     log_gains, ks, ts = _grid_log_gains()
-    assert log_gains.shape == (394 * 31, 3)
+    n_k = len(range(K_MIN, K_MAX + 1, K_STEP))
+    n_t = len(range(TINT_MIN, TINT_MAX + 1, TINT_STEP))
+    assert log_gains.shape == (n_k * n_t, 3)
     start = time.perf_counter()
     for _ in range(n):
         err = np.sum((log_gains - log_g) ** 2, axis=1)
