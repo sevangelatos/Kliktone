@@ -26,3 +26,21 @@ def test_tilde_suffix_after_plain():
         "20261215_113840.jpg",
         "20261215_113840~2.jpg",
     ]
+
+
+def test_non_decimal_digits_sort_as_text():
+    """isdigit() accepts superscripts/circled digits that int() rejects;
+    such runs must take the text path instead of crashing the sort."""
+    assert natural_key("\u00b21.jpg") == [(1, "\u00b2"), (0, 1), (1, ".jpg")]
+    names = ["b10.jpg", "\u00b21.jpg", "a2.jpg", "\u24602.jpg"]
+    assert sorted(names, key=natural_key) == [
+        "a2.jpg",
+        "b10.jpg",
+        "\u00b21.jpg",
+        "\u24602.jpg",
+    ]
+
+
+def test_non_ascii_decimal_digits_still_sort_numerically():
+    # Arabic-Indic digits are \d matches that int() accepts: numeric path
+    assert natural_key("img\u0666\u0667.jpg") == [(1, "img"), (0, 67), (1, ".jpg")]
