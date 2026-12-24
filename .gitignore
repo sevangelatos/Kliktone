@@ -26,3 +26,7 @@ dist/
 # the native one denies writes; it lands beside the project tree in
 # restricted environments. Not repo content -- ignore it if it appears here.
 /.Shutterbox/
+
+# Scratch tests written to validate work in progress (repros, probes,
+# appearance checks); run them explicitly, never commit them.
+/.scratch-tests/
