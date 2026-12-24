@@ -1,6 +1,6 @@
 [project]
 name = "shutterbox"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Quick non-destructive photo editor for JPEG"
 requires-python = ">=3.12"
 dependencies = [
@@ -36,6 +36,11 @@ tmp_path_retention_count = 3
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+# Single source of truth: shutterbox/__init__.py's __version__ feeds the
+# package metadata, so packaging can never drift from the runtime attribute.
+path = "shutterbox/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["shutterbox"]
