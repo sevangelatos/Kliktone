@@ -959,6 +959,30 @@ def test_delete_selects_successor_without_wrap(qapp, tmp_path):
     )
 
 
+def test_delete_opens_successor_once(qapp, tmp_path):
+    # _selection_changed opens the successor when the selection signal
+    # fires; the explicit open in _after_removal covers the case where the
+    # signal does not fire and must not double-open when it does
+    win = _window3(qapp, tmp_path)
+    win._trash_root = tmp_path / "trash"
+    win._list.select_row(0)
+    assert _wait(lambda: win._path is not None)
+    win._list.wait_for_thumbs(30000)
+    QApplication.processEvents()
+    calls = []
+    real_open = win.open_image
+
+    def spy(path):
+        calls.append(path)
+        real_open(path)
+
+    win.open_image = spy
+    win._act_delete.trigger()
+    assert _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
+    QApplication.processEvents()
+    assert len(calls) == 1 and calls[0].endswith("b.jpg")
+
+
 def test_open_image_pushes_edits_no_bleed(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     win._act_ev_plus.trigger()

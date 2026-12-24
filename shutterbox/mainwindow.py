@@ -1267,9 +1267,11 @@ class MainWindow(QMainWindow):
         if self._list.count():
             self._list.select_row(min(row, self._list.count() - 1))
             # takeItem() of the current item can leave the current row without
-            # a selection-changed signal; open the successor explicitly.
+            # a selection-changed signal; open the successor explicitly, but
+            # skip when the signal already opened it (else every delete
+            # double-loads the sidecar and kicks off a second preview decode).
             sel = self._list.selected_paths()
-            if sel:
+            if sel and sel[0] != self._path:
                 self.open_image(sel[0])
         else:
             self._clear_current()
