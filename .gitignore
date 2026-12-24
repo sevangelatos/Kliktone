@@ -12,8 +12,12 @@ dist/
 
 # Test-run scratch directories. The suite builds temporary image workspaces
 # via tempfile.mkdtemp(); when the system temp resolves to the working
-# directory (as in some sandboxes) they land in the repo root instead.
+# directory (as in some sandboxes) they would land in the repo root instead.
+# The repo-root conftest.py prevents that by pinning TEMP/TMP/TMPDIR to a
+# scratch dir outside the repo; these entries are a belt-and-braces safety
+# net, and the last-resort in-repo fallback lives in /.shutterbox-tmp/.
 /pytest-of-*/
 /tmp*/
 /shutterbox-grad-*/
 /shutterbox-win-*/
+/.shutterbox-tmp/

@@ -22,6 +22,17 @@ dev = [
 [project.scripts]
 shutterbox = "shutterbox.__main__:main"
 
+[tool.pytest.ini_options]
+# Marking pyproject.toml as the pytest config file pins rootdir to the
+# repository, so the root conftest.py (which keeps all test scratch out of
+# the working tree) is always loaded, and a bare `pytest` invocation only
+# collects the suite.
+testpaths = ["tests"]
+# Keep the scratch directory from growing without bound: retain only the
+# temp dirs of failed tests, across the 3 most recent sessions.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 3
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
