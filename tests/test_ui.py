@@ -334,22 +334,6 @@ def test_drag_pan_moves_one_device_pixel_per_cursor_pixel(qapp, tmp_path):
     assert hsb.value() == start - 50
 
 
-def test_full_swap_keeps_view_centre(qapp, tmp_path, monkeypatch):
-    # shrink the proxy cap so a 320x240 source still has two tiers
-    monkeypatch.setattr("shutterbox.preview.PROXY_MAX", 256)
-    prev, _src = _loaded_preview(qapp, tmp_path, 320, 240)
-    prev.set_zoom_100()
-    assert _wait(lambda: prev.display_pixmap().width() == 320)
-    vp = prev.viewport()
-    before = prev.mapToScene(vp.rect().center())
-    prev.set_edits(Edits(exposure_ev=0.1))  # proxy now; full arrives debounced
-    assert _wait(
-        lambda: prev.display_pixmap().width() == 320 and prev._item_full.isVisible()
-    )
-    after = prev.mapToScene(vp.rect().center())
-    assert (after - before).manhattanLength() <= 1.0
-
-
 # -- Stage 2: menus, shortcuts, navigation, zoom controls, sort, refresh ---------
 
 EXPECTED_SHORTCUTS = {

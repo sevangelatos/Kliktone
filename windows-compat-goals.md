@@ -86,6 +86,34 @@ this session's goals.
       self-signing does not satisfy SmartScreen. Onedir packaging (already
       used) reduces AV false positives.
 
+## Goal 4 — Dark mode switch renders dark on Windows  [x]
+
+- [x] Root cause: `theme.apply_theme` relied solely on
+      `QStyleHints.setColorScheme` (Qt 6.8+). On Windows the native
+      `windowsvista` style (the Windows 10 default) draws from the OS theme
+      and ignores the override, so the hint flipped but palette and rendering
+      stayed light. Verified on Windows 10 build 19045 with Qt 6.12.1. On
+      Windows 11 the default `windows11` style honours the override, so the
+      bug is Windows-10 specific. Manual palettes are not a workaround: the
+      native styles render half-light widgets over a dark palette.
+- [x] Fix: on `win32`, `apply_theme` now forces a scheme-aware style for
+      *every* theme — `windows11` when registered (it is on both Win10 and
+      Win11 and ships in `pyside6-essentials`), else `Fusion`. Other platforms
+      keep their platform style, which already honours the override;
+      `system` still follows the OS.
+- [x] Hardened `MainWindow.event`: the forced style switch fires `StyleChange`
+      mid-`__init__`, before `_icon_actions` exists; the handler now guards it
+      the same way it guards `_preview`.
+- [x] Regression tests in `tests/test_theme.py`:
+      `test_apply_theme_leaves_style_alone_off_windows` and
+      `test_apply_theme_forces_scheme_aware_style_on_windows` (skipped off
+      win32); the test restores the previous style so the module-scoped
+      `qapp` is not polluted.
+- [ ] Follow-ups (optional polish): DWM dark title bar on Win10
+      (`DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)`) so the frame
+      follows an explicit dark theme; manual QA of `system` + OS-dark on Win10
+      (the OS theme cannot be flipped safely in CI). A style/scheme comparison
+      gallery from the investigation sits at `../style_gallery.png`.
 ## Findings
 
 - Empirically verified with the vendored exiftool 13.69 (ANSI build):
@@ -96,7 +124,7 @@ this session's goals.
 - `tests/test_ui.py` cannot run standalone (preview tests fail on the
   clean tree) and the full suite shows rotating UI failures on **both**
   the baseline and the modified tree — pre-existing timing races, not
-  regressions from these changes.
+  regressions from these changes. A second Windows-only race: `test_refresh_keeps_current_and_nearest_row` unlinks a fixture image while the thumbnail loader may still hold it open (WinError 32); it passes on rerun.
 
 ## Results
 
@@ -116,3 +144,36 @@ this session's goals.
   pinned roots) the full suite is **193 passed, 12 skipped, 0 failed**; the
   intermittent `test_ui.py` render-wait race documented above was not
   triggered this run.
+
+## Goal 5 — A denied settings backend is never silent [x]
+
+**Symptom reported:** the theme selected in the app seemed to revert on the
+next launch.
+
+**Finding:** QSettings itself works fine on Windows in a normal desktop
+session — the registry store (``HKCU\Software\Shutterbox\Shutterbox\ui``)
+contains values the app wrote. The failure mode is a *denied* settings
+backend: in a restricted shell (observed in the agent sandbox) the process
+cannot open the registry key for write, and QSettings reports the problem
+only via ``status() == AccessError`` while dropping every ``setValue``. The
+theme then never reaches the store and looks "not persisted".
+
+**Fix (QSettings stays the single storage, nothing reimplemented):**
+``save_theme`` now calls ``sync()`` and checks ``QSettings.status()``; a
+denied or failing backend raises a ``RuntimeWarning`` naming the status
+instead of failing silently. No custom settings format is introduced.
+**Follow-up (the denial is machine-wide, not shell-scoped):** processes
+launched outside the agent shell's process tree (WMI ``Win32_Process``
+create, same user session) are denied the same writes — registry *and*
+``%LOCALAPPDATA%``/home files — while PowerShell is allowed. So on such
+machines *every* python-launched run loses the preference, with the
+warning visible only in console mode (``pythonw`` discards stderr).
+
+**Fix part 2 (still QSettings, still one storage):** at startup
+``app._ensure_settings_writable()`` probes the native backend; when it
+denies writes, QSettings switches to its own ``IniFormat`` backend in the
+first writable candidate directory (``%LOCALAPPDATA%`` then ``%APPDATA%``
+then a ``.Shutterbox`` dot-dir beside the project tree). Preferences then
+persist exactly as before, just through Qt's ini store instead of the
+registry; healthy machines keep the native backend untouched and the
+probe costs one write+remove at startup.

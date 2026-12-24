@@ -570,7 +570,8 @@ class MainWindow(QMainWindow):
             QEvent.Type.StyleChange,
         ):
             icons.refresh()
-            self._reapply_icons()
+            if getattr(self, "_icon_actions", None) is not None:
+                self._reapply_icons()  # may predate toolbar setup
             preview = getattr(self, "_preview", None)  # may predate assignment
             if preview is not None:
                 preview.viewport().update()
@@ -891,7 +892,15 @@ class MainWindow(QMainWindow):
         """View > Theme selection: apply, persist, and re-check the menu."""
         self._theme = theme
         apply_theme(QApplication.instance(), theme)
-        save_theme(theme)
+        if not save_theme(theme):
+            # The settings backend denied the write (e.g. a policy blocking
+            # registry writes for this process). Surface it where the user
+            # can see it: stderr is invisible under pythonw.
+            self.statusBar().showMessage(
+                "Theme applied, but not persisted: the settings backend "
+                "denied the write; it will reset on restart.",
+                15000,
+            )
         self._update_theme_actions()
 
     def _update_theme_actions(self) -> None:
