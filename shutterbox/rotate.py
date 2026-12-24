@@ -51,9 +51,17 @@ def current_orientation(path: str | Path) -> int:
 
 
 def composed_orientation(path: str | Path, direction: str) -> int:
-    """Orientation value after rotating ``direction`` ("left"/"right")."""
+    """Orientation value after rotating ``direction`` ("left"/"right").
+
+    Raises RotateError for orientations outside the quarter-turn group -
+    the mirrored ones (2, 4, 5, 7) and malformed values - so callers report
+    on the status bar instead of leaking a KeyError.
+    """
     table = ROTATE_RIGHT if direction == "right" else ROTATE_LEFT
-    return table[current_orientation(path)]
+    value = current_orientation(path)
+    if value not in table:
+        raise RotateError(f"cannot rotate file with orientation {value}")
+    return table[value]
 
 
 def rotate_file(path: str | Path, direction: str) -> int:

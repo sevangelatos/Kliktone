@@ -55,6 +55,19 @@ def _exif(time_str: bytes = b"2024:06:01 12:00:00") -> bytes:
     )
 
 
+def _orient_exif(orientation: int) -> bytes:
+    return piexif.dump(
+        {
+            "0th": {piexif.ImageIFD.Orientation: orientation},
+            "Exif": {},
+            "GPS": {},
+            "1st": {},
+            "Interop": {},
+            "thumbnail": None,
+        }
+    )
+
+
 class _RunRecorder:
     """Stands in for subprocess.run; records (cmd, kwargs) per call."""
 
@@ -252,3 +265,16 @@ def test_rotate_unicode_name_fails_cleanly_with_hint(tmp_path):
         rotate.rotate_file(p, "right")
     assert "rename" in str(excinfo.value)
     assert p.read_bytes() == before  # the failed write left the file intact
+
+
+@pytest.mark.skipif(not HAS_EXIFTOOL, reason="exiftool")
+@pytest.mark.parametrize("orientation", [2, 4, 5, 7, 0, 9])
+def test_rotate_non_group_orientation_fails_cleanly(tmp_path, orientation):
+    # mirrored orientations (2/4/5/7) and malformed values are outside the
+    # quarter-turn group: rotate_file must raise RotateError (which _rotate
+    # reports on the status bar), not leak a KeyError out of the table
+    p = _jpeg(tmp_path / "mirror.jpg", _orient_exif(orientation))
+    before = p.read_bytes()
+    with pytest.raises(rotate.RotateError, match=f"orientation {orientation}"):
+        rotate.rotate_file(p, "right")
+    assert p.read_bytes() == before  # the failed rotation left the file intact
