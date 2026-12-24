@@ -317,7 +317,19 @@ def test_vanished_dir_edit_reports_status(qapp):
 
     win, d = _window_with(qapp, {"a.jpg": (60, 50, None)})
     _select_first(win)
-    shutil.rmtree(d)
+    # settle thumb decodes before removing the dir: an open file handle
+    # makes rmtree fail on Windows (WinError 32)
+    win._list.wait_for_thumbs(30000)
+    QApplication.processEvents()
+    for _ in range(100):
+        try:
+            shutil.rmtree(d)
+            break
+        except OSError:
+            QApplication.processEvents()
+            time.sleep(0.05)
+    else:
+        pytest.fail(f"{d} stayed locked by a background reader for 5 s")
     win._act_ev_plus.trigger()  # must not traceback
     QApplication.processEvents()
     assert "sidecar" in win.statusBar().currentMessage()

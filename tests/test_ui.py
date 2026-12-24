@@ -391,6 +391,11 @@ def _window3(qapp, tmp_path):
     win._list.wait_for_thumbs(30000)
     win._list.select_row(0)
     assert _wait(lambda: win._path is not None)
+    # the preview render is async: callers reading display_pixmap() or
+    # linear_full() would race the decode job (the documented render-wait
+    # race, whose victims rotated among _window3's users)
+    assert _wait(lambda: not win._preview.display_pixmap().isNull()), \
+        "preview pixmap never rendered"
     return win
 
 
@@ -857,17 +862,29 @@ def test_delete_selects_successor_without_wrap(qapp, tmp_path):
     win._trash_root = trash
     win._list.select_row(0)
     assert _wait(lambda: win._path is not None)
+    # settle the thumb loader first: Windows refuses to trash a file an
+    # open handle holds (the WinError 32 family behind test_refresh's race)
+    win._list.wait_for_thumbs(30000)
+    QApplication.processEvents()
     win._act_delete.trigger()
-    assert _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
-    assert win._path.endswith("b.jpg")
-    assert win._lbl_num.text() == "1/2"
+    # poll the whole post-condition: path and label can settle via queued
+    # emissions (thumb/key jobs), so assert only once both agree
+    assert _wait(
+        lambda: win._path is not None
+        and win._path.endswith("b.jpg")
+        and win._lbl_num.text() == "1/2"
+    )
     # deleting the last row stays at the removal point (no wrap to the first)
     win._list.select_row(1)
     assert _wait(lambda: win._path.endswith("c.jpg"))
+    win._list.wait_for_thumbs(30000)
+    QApplication.processEvents()
     win._act_delete.trigger()
-    assert _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
-    assert win._path.endswith("b.jpg")
-    assert win._lbl_num.text() == "1/1"
+    assert _wait(
+        lambda: win._path is not None
+        and win._path.endswith("b.jpg")
+        and win._lbl_num.text() == "1/1"
+    )
 
 
 def test_open_image_pushes_edits_no_bleed(qapp, tmp_path):
@@ -972,7 +989,19 @@ def test_refresh_keeps_current_and_nearest_row(qapp, tmp_path):
     QApplication.processEvents()
     assert win._path.endswith("b.jpg")
     assert win._lbl_num.text() == "2/3"
-    (tmp_path / "b.jpg").unlink()  # gone on the next rescan
+    # settle the rescan's background readers (key-fetch / thumb decode):
+    # Windows refuses to unlink a file a reader still holds (WinError 32)
+    win._list.wait_for_thumbs(30000)
+    QApplication.processEvents()
+    for _ in range(100):
+        try:
+            (tmp_path / "b.jpg").unlink()  # gone on the next rescan
+            break
+        except PermissionError:
+            QApplication.processEvents()
+            time.sleep(0.05)
+    else:
+        pytest.fail("b.jpg stayed locked by a background reader for 5 s")
     win.open_directory(tmp_path)
     QApplication.processEvents()
     assert win._path.endswith("c.jpg")  # min(old row 1, count-1 1) = row 1
