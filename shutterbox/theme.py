@@ -24,11 +24,11 @@ THEME_KEY = "ui/theme"
 THEMES = ("system", "dark", "light")
 SCHEMES = {"dark": Qt.ColorScheme.Dark, "light": Qt.ColorScheme.Light}
 
-# Scheme-aware styles, in preference order. Fusion is preferred: it is
-# Qt-drawn and immune to a broken UxTheme layer (the native windows11 style
-# mis-renders custom overlays when theme handles are invalid); windows11 is
-# kept only as a fallback if Fusion is ever missing.
-_SCHEME_AWARE_STYLES = ("fusion", "windows11")
+# Scheme-aware styles, in preference order. The native windows11 style is
+# preferred; Fusion is the fallback because it is Qt-drawn and immune to a
+# broken UxTheme layer (the native windows11 style can mis-render custom
+# overlays when theme handles are invalid).
+_SCHEME_AWARE_STYLES = ("windows11", "fusion")
 
 
 def _force_scheme_aware_style(app) -> None:
