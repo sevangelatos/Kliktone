@@ -22,7 +22,7 @@ from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette, QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 from shutterbox.icons import available_icons, icon, refresh as icons_refresh
-from shutterbox.imagelist import SORT_BY_FILENAME_KEY, sort_by_filename_enabled, ImageList
+from shutterbox.imagelist import SORT_BY_FILENAME_KEY, _STAR_FILLED, sort_by_filename_enabled, ImageList
 from shutterbox.mainwindow import MainWindow
 from shutterbox.pipeline import (
     CONTRAST_STEP,
@@ -111,6 +111,78 @@ def test_corrupt_jpeg_skipped_with_status(qapp, tmp_path):
     assert _wait(lambda: lst.count() == 1)
     assert lst.count() == 1
     assert any("broken.jpg" in m for m in messages)
+
+
+# -- star badge -------------------------------------------------------------------
+def test_star_badge_click_hits_the_painted_star(qapp, tmp_path):
+    """Regression: the badge hit region must cover the star as painted.
+
+    The old rect sat at the row's top-right corner while the star is painted
+    into the thumbnail's top-right — so star clicks did nothing and a phantom
+    zone at the row edge toggled favorites. This aims at the actual gold
+    pixels (mapped widget -> viewport, the space mouse events use) and
+    asserts behavior, not any style-specific position.
+    """
+    from PySide6.QtGui import QMouseEvent
+
+    _gradient_jpeg(tmp_path / "a.jpg", 64, 64)
+    _gradient_jpeg(tmp_path / "b.jpg", 64, 64)
+    save_sidecar(tmp_path / "a.jpg", Edits(), favorite=True)
+    lst = ImageList()
+    lst.resize(400, 300)
+    lst.show()
+    assert lst.open_directory(tmp_path) == 2
+    assert lst.wait_for_thumbs()
+    assert _wait(lambda: lst.visualItemRect(lst.item(0)).isValid()), "rows never laid out"
+
+    # visualItemRect is viewport coords; the grab is widget coords
+    r = lst.visualItemRect(lst.item(0))
+    row0 = QRect(lst.viewport().mapTo(lst, r.topLeft()), lst.viewport().mapTo(lst, r.bottomRight()))
+    img = lst.grab().toImage()
+    target = (_STAR_FILLED.red(), _STAR_FILLED.green(), _STAR_FILLED.blue())
+    gold = [
+        (x, y)
+        for y in range(row0.top(), row0.bottom() + 1)
+        for x in range(img.width())
+        if (img.pixelColor(x, y).red(), img.pixelColor(x, y).green(), img.pixelColor(x, y).blue()) == target
+    ]
+    assert gold, "no gold star painted for the favorite row"
+    star = QPoint(
+        sum(x for x, _ in gold) // len(gold),
+        sum(y for _, y in gold) // len(gold),
+    )
+
+    hits: list[str] = []
+    lst.favorite_clicked.connect(hits.append)
+
+    def press(widget_pos):
+        # the view receives mouse events in viewport coordinates
+        local = lst.viewport().mapFrom(lst, widget_pos)
+        lst.mousePressEvent(
+            QMouseEvent(
+                QEvent.MouseButtonPress,
+                QPointF(local.x(), local.y()),
+                QPointF(local.x(), local.y()),
+                Qt.LeftButton,
+                Qt.LeftButton,
+                Qt.NoModifier,
+            )
+        )
+
+    # clicking the painted star toggles that photo's favorite...
+    before = lst.currentRow()
+    press(star)
+    assert hits == [str(tmp_path / "a.jpg")], "star click did not toggle the favorite"
+    assert lst.currentRow() == before, "badge click must not move the selection"
+
+    # ...the old phantom zone (row's top-right corner) must not toggle...
+    press(QPoint(row0.right() - 8, row0.top() + 8))
+    assert len(hits) == 1, "row corner must not be a favorite zone"
+    assert lst.currentRow() == 0, "the corner click selects the row instead"
+
+    # ...and neither does a thumbnail click away from the badge
+    press(QPoint(star.x() - 30, star.y()))
+    assert len(hits) == 1, "thumbnail click away from the badge must not toggle"
 
 
 # -- preview ---------------------------------------------------------------------

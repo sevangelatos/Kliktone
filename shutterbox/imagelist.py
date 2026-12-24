@@ -42,7 +42,14 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap, QPen
-from PySide6.QtWidgets import QListWidget, QListWidgetItem, QListView
+from PySide6.QtWidgets import (
+    QListWidget,
+    QListWidgetItem,
+    QListView,
+    QStyle,
+    QStyleOptionViewItem,
+    QStyledItemDelegate,
+)
 
 from . import exporter
 from .sidecar import load as load_sidecar
@@ -505,16 +512,39 @@ class ImageList(QListWidget):
             return
         super().mousePressEvent(event)
 
+    def _icon_rect(self, item):
+        """Rect the style paints ``item``'s thumbnail into (viewport coords).
+
+        Rebuilds the paint path's style option — the view's own item-view
+        option, then the delegate's per-index decoration size — and asks the
+        style for its SE_ItemViewItemDecoration layout. The result follows
+        the icon wherever the style places it; margins and row padding are
+        style-specific, so nothing about the position is assumed here. None
+        while the item has no thumbnail: nothing is painted, nothing to hit.
+        """
+        opt = QStyleOptionViewItem()
+        self.initViewItemOption(opt)
+        delegate = self.itemDelegate()
+        if isinstance(delegate, QStyledItemDelegate):
+            delegate.initStyleOption(opt, self.indexFromItem(item))
+        opt.rect = self.visualItemRect(item)
+        rect = self.style().subElementRect(QStyle.SE_ItemViewItemDecoration, opt, self)
+        if not rect.isValid() or rect.width() <= 0 or rect.height() <= 0:
+            return None
+        return rect
+
     def _badge_hit(self, pos) -> str | None:
-        """The favorite badge rect of an item, or None (plan D2/D4)."""
+        """Path of the item whose star badge contains ``pos``, or None (plan D2/D4)."""
         point = QPoint(int(pos.x()), int(pos.y()))
         item = self.itemAt(point)
         if item is None:
             return None
-        rect = self.visualItemRect(item)
+        icon = self._icon_rect(item)
+        if icon is None:
+            return None
         badge = QRect(
-            rect.right() - _BADGE_INSET - _BADGE_PX,
-            rect.top() + _BADGE_INSET,
+            icon.right() + 1 - _BADGE_INSET - _BADGE_PX,
+            icon.top() + _BADGE_INSET,
             _BADGE_PX,
             _BADGE_PX,
         )
