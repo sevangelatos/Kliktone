@@ -184,6 +184,32 @@ def test_full_res_is_demand_only(qapp, tmp_path, monkeypatch):
     prev.close()
 
 
+def test_deep_zoom_out_then_in_restores_full(qapp, tmp_path, monkeypatch):
+    """Regression: deep zoom-out culls the full-res buffer; the next demand
+    past the proxy scale must re-decode it instead of dead-ending on the
+    missing buffer (the view stayed blurry until reload)."""
+    src = _layered_jpeg(tmp_path, monkeypatch)
+    prev = Preview()
+    prev.resize(800, 600)
+    prev.show()
+    prev.load(str(src))
+    assert _wait(lambda: prev._lin_full is not None)
+    r = prev._proxy_scale
+    prev._apply_scale(0.05 * r)  # below the 0.1*cull threshold
+    assert prev._lin_full is None and prev._full_pixmap is None, "not culled"
+    prev._apply_scale(1.5 * r)  # past the proxy scale: demand full res again
+    assert _wait(lambda: prev._lin_full is not None), (
+        "buffer never repopulated after the cull"
+    )
+    assert _wait(lambda: prev.full_pixmap() is not None), (
+        "full-res render never landed after the re-decode"
+    )
+    assert prev.full_pixmap().width() > prev._lin_proxy.shape[1], (
+        "render still uses the proxy tier"
+    )
+    prev.close()
+
+
 # -- thumbnail pump ------------------------------------------------------------------
 def test_thumb_pump_caps_and_follows_viewport(qapp, tmp_path):
     _small_jpegs(tmp_path, 90)

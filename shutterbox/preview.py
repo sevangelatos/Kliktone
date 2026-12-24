@@ -229,6 +229,7 @@ class Preview(QGraphicsView):
         self._comparing = False  # hold-to-compare is showing the default edits
         self._full_pixmap: QPixmap | None = None
         self._full_inflight: tuple[int, int] | None = None
+        self._full_decoding = False  # re-decode job in flight after an eviction
         self._full_rendered: tuple[int, int] | None = None
         self._fit_done = False
         self._proxy_scale = 1.0  # proxy px per source px; full-res demand threshold
@@ -276,6 +277,7 @@ class Preview(QGraphicsView):
         self._comparing = False
         self._full_pixmap = None
         self._full_inflight = None
+        self._full_decoding = False
         self._full_rendered = None
         self._fit_done = False
         self._proxy_scale = 1.0
@@ -286,9 +288,7 @@ class Preview(QGraphicsView):
         QThreadPool.globalInstance().start(
             _FastProxyJob(Path(self._path), self._gen, self._signals)
         )
-        QThreadPool.globalInstance().start(
-            _DecodeJob(Path(self._path), self._gen, self._signals)
-        )
+        self._start_decode()
 
     def _on_fast(self, gen: int, data: object) -> None:
         if gen != self._gen or data is None or self._lin_proxy is not None:
@@ -305,9 +305,12 @@ class Preview(QGraphicsView):
         if gen != self._gen:
             return
         if data is None:
+            self._full_decoding = False
             self.load_failed.emit(self._path or "")
             return
         assert isinstance(data, dict)
+        redecode = self._full_decoding
+        self._full_decoding = False
         self._lin_full = data["lin"]
         w, h = data["size"]
         self._scene.setSceneRect(0, 0, w, h)
@@ -322,6 +325,11 @@ class Preview(QGraphicsView):
             self._lin_proxy = data["proxy"]
             self._proxy_scale = self._lin_proxy.shape[1] / w
             self._render_proxy()
+        if redecode:
+            # this landing completed a demand-triggered re-decode: now that
+            # the buffer is back, re-check whether the render is still wanted
+            # (the zoom level may have moved while the decode was in flight)
+            self._maybe_request_full(debounce=False)
 
     def _finish_load(self) -> None:
         if not self._fit_done:
@@ -467,7 +475,10 @@ class Preview(QGraphicsView):
         self._item_full.show()
 
     def _request_full(self) -> None:
-        if self._lin_full is None or self._path is None:
+        if self._path is None:
+            return
+        if self._lin_full is None:
+            self.redecode_full()  # evicted by a deep zoom-out: bring it back
             return
         if self._full_rendered == (self._gen, self._edits_gen):
             return  # this exact snapshot is already on screen
@@ -480,6 +491,27 @@ class Preview(QGraphicsView):
                 self._lin_full, self._edits, self._gen, self._edits_gen, self._signals
             )
         )
+
+    def _start_decode(self) -> None:
+        QThreadPool.globalInstance().start(
+            _DecodeJob(Path(self._path), self._gen, self._signals)
+        )
+
+    def redecode_full(self) -> None:
+        """Re-decode the full-res buffer after a deep zoom-out culled it.
+
+        ``_apply_scale`` culls ``_lin_full`` far below the proxy scale to
+        keep memory pressure down; this restarts the same decode ``load()``
+        runs and ``_on_loaded`` completes the pending render when it lands.
+        No-op when the buffer is warm, nothing is loaded, or the initial
+        load is still running (its own decode job will populate it).
+        """
+        if self._lin_full is not None or self._path is None:
+            return
+        if self._lin_proxy is None or self._full_decoding:
+            return
+        self._full_decoding = True
+        self._start_decode()
 
     # -- zoom / pan -------------------------------------------------------------
     def _apply_scale(
@@ -666,6 +698,7 @@ class Preview(QGraphicsView):
         self._comparing = False
         self._full_pixmap = None
         self._full_inflight = None
+        self._full_decoding = False
         self._full_rendered = None
         self._fit_done = False
         self._item_proxy.setPixmap(QPixmap())

@@ -1170,6 +1170,9 @@ class MainWindow(QMainWindow):
     def _on_picker_clicked(self, x: int, y: int) -> None:
         lin = self._preview.linear_full()
         if lin is None:
+            # may have been culled by a deep zoom-out: restart the decode so
+            # the "pick again shortly" promise actually resolves
+            self._preview.redecode_full()
             self.statusBar().showMessage("full-res still rendering; pick again shortly", 5000)
             return
         h, w = lin.shape[:2]
