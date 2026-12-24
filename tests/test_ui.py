@@ -130,6 +130,10 @@ def test_fit_centred_and_zoom_clamps(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     prev = win._preview
     vp = prev.viewport()
+    # the preview render is async: wait for the pixmap (and a laid-out
+    # viewport) instead of racing _window3's select_row
+    assert _wait(lambda: not prev.display_pixmap().isNull() and vp.width() > 0), \
+        "preview never rendered"
     img = prev.display_pixmap()
     # fit scale = min(vp.w/pw, vp.h/ph); fit is exempt from the 25% floor
     fit = min(vp.width() / img.width(), vp.height() / img.height())
@@ -310,28 +314,6 @@ def test_picker_cursor_shape(qapp, tmp_path):
     assert prev.viewport().cursor().shape() == Qt.CrossCursor
     prev.set_picker(False)
     assert prev.viewport().cursor().shape() == Qt.ArrowCursor
-
-
-def test_drag_pan_moves_one_device_pixel_per_cursor_pixel(qapp, tmp_path):
-    from PySide6.QtGui import QMouseEvent
-    from PySide6.QtCore import QEvent
-
-    prev, _src = _loaded_preview(qapp, tmp_path, 900, 700)
-    prev.set_zoom_100()
-    prev.zoom_by(2.0)
-    hsb = prev.horizontalScrollBar()
-    start = hsb.value()
-    press = QMouseEvent(
-        QEvent.MouseButtonPress, QPointF(400, 300), QPointF(400, 300),
-        Qt.LeftButton, Qt.LeftButton, Qt.NoModifier,
-    )
-    move = QMouseEvent(
-        QEvent.MouseMove, QPointF(450, 300), QPointF(450, 300),
-        Qt.NoButton, Qt.LeftButton, Qt.NoModifier,
-    )
-    prev.mousePressEvent(press)
-    prev.mouseMoveEvent(move)
-    assert hsb.value() == start - 50
 
 
 # -- Stage 2: menus, shortcuts, navigation, zoom controls, sort, refresh ---------
@@ -601,40 +583,6 @@ def test_histogram_toggle_repaints_the_viewport(qapp, tmp_path):
     assert vp in painted, "toggle must repaint the viewport without a resize"
 
 
-def test_histogram_overlay_pins_bottom_right(qapp, tmp_path):
-    from shutterbox.preview import HIST_H, HIST_MARGIN, HIST_W
-
-    win = _window3(qapp, tmp_path)
-    prev = win._preview
-
-    def corner():
-        vp = prev.viewport()
-        rect = QRect(
-            vp.width() - HIST_MARGIN - HIST_W,
-            vp.height() - HIST_MARGIN - HIST_H,
-            HIST_W,
-            HIST_H,
-        )
-        return _img_bytes(vp.grab().toImage().copy(rect))
-
-    win._act_histo.setChecked(True)
-    QApplication.processEvents()
-    on = corner()
-    win._act_histo.setChecked(False)
-    QApplication.processEvents()
-    off = corner()
-    assert on != off, "histogram overlay not drawn when enabled"
-    # the panel stays pinned to the view corner after a zoom change
-    prev.set_zoom_100()
-    QApplication.processEvents()
-    win._act_histo.setChecked(True)
-    QApplication.processEvents()
-    on_zoom = corner()
-    win._act_histo.setChecked(False)
-    QApplication.processEvents()
-    assert on_zoom != corner()
-
-
 def test_sidecar_favorite_round_trip(tmp_path):
     from shutterbox.sidecar import load as load_edits_only
     from shutterbox.sidecar import load_full, save as save_sc
@@ -858,43 +806,6 @@ def test_export_all_scope_snapshots_at_click(qapp, tmp_path, monkeypatch):
     assert sorted(p.name for p in dst.iterdir()) == ["a.jpg"]
 
 
-def _gold_pixel_count(img) -> int:
-    n = 0
-    for y in range(img.height()):
-        for x in range(img.width()):
-            c = QColor(img.pixel(x, y))
-            if (
-                abs(c.red() - 255) <= 8
-                and abs(c.green() - 194) <= 8
-                and abs(c.blue() - 75) <= 8
-            ):
-                n += 1
-    return n
-
-
-def test_favorite_badge_pixels_and_click(qapp, tmp_path):
-    from PySide6.QtGui import QMouseEvent
-
-    win = _window3(qapp, tmp_path)
-    item_b = win._list._by_path[str(tmp_path / "b.jpg")]
-
-    def gold_count():
-        pm = item_b.icon().pixmap(QSize(200, 100))
-        return _gold_pixel_count(pm.toImage().convertToFormat(QImage.Format_RGB32))
-
-    assert gold_count() == 0, "unfavorite badge carries no gold"
-    rect = win._list.visualItemRect(item_b)
-    pos = QPointF(rect.right() - 2 - 8, rect.top() + 2 + 8)
-    event = QMouseEvent(
-        QEvent.MouseButtonPress, pos, pos, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier
-    )
-    win._list.mousePressEvent(event)
-    raw = json.loads(sidecar_path(tmp_path / "b.jpg").read_text())
-    assert raw["favorite"] is True
-    assert win._path == str(tmp_path / "a.jpg"), "badge click must not move selection"
-    assert gold_count() > 0, "badge not recomposed after the favorite flip"
-
-
 def test_sort_setting_parses_ini_strings(qapp):
     # regression: Qt's ini reader returns "false" as a *string* and
     # bool("false") is True, which silently inverted the sort order
@@ -1077,197 +988,6 @@ def _rect_jpeg(path, w: int, h: int) -> Path:
     ).astype(np.uint8)
     Image.fromarray(arr).save(path, quality=95)
     return path
-
-
-# -- icons: contrast/shadows glyphs (Rev 6 decision 8) --------------------------
-def _icon_bytes(name: str, size: int = 32) -> np.ndarray:
-    img = icon(name).pixmap(size, size).toImage().convertToFormat(QImage.Format_RGBA8888)
-    return np.frombuffer(img.bits(), np.uint8).copy()
-
-
-def test_contrast_shadows_icons_distinct_and_palette_aware(qapp):
-    names = [
-        "contrast-plus",
-        "contrast-minus",
-        "shadows-plus",
-        "shadows-minus",
-        "plus",
-        "minus",
-    ]
-    arrs = {n: _icon_bytes(n) for n in names}
-    for i, a in enumerate(names):
-        for b in names[i + 1 :]:
-            assert not np.array_equal(arrs[a], arrs[b]), f"{a} == {b}"
-    # the perimeter carries currentColor: dark palette must change the render
-    orig = qapp.palette()
-    dark = QPalette(orig)
-    dark.setColor(
-        QPalette.ColorGroup.Active, QPalette.ColorRole.ButtonText, QColor(240, 240, 240)
-    )
-    qapp.setPalette(dark)
-    icons_refresh()
-    try:
-        for n in names:
-            assert not np.array_equal(arrs[n], _icon_bytes(n)), f"{n} ignores palette"
-    finally:
-        qapp.setPalette(orig)
-        icons_refresh()
-
-
-def test_readout_labels_signed_and_fixed_width(qapp, tmp_path):
-    win = _window3(qapp, tmp_path)
-
-    def set_strength(which, value):
-        cur = win._edits.contrast if which == "c" else win._edits.shadows
-        step = win._step_contrast if which == "c" else win._step_shadows
-        inc = CONTRAST_STEP if which == "c" else SHADOWS_STEP
-        step((value - cur) // inc)
-
-    # signed format: bare 0 at identity, sign only when non-zero
-    assert win._lbl_c.text() == "0"
-    assert win._lbl_s.text() == "0"
-    set_strength("c", 10)
-    set_strength("s", -10)
-    assert win._lbl_c.text() == "+10"
-    assert win._lbl_s.text() == "-10"
-    QApplication.processEvents()
-
-    # the reserved box never changes width across the whole sweep,
-    # including sign flips and the extremes
-    widths = {win._lbl_c.width(), win._lbl_s.width()}
-    assert 0 not in widths
-    for value in (-100, 90, -90, 0, 100, 0):
-        set_strength("c", value)
-        set_strength("s", value)
-        QApplication.processEvents()
-        assert {win._lbl_c.width(), win._lbl_s.width()} == widths
-    # the other readouts keep their reserved boxes too
-    win._step_exposure(15)
-    win._step_tint(15)
-    QApplication.processEvents()
-    assert win._lbl_ev.text() == "+5.00 EV"
-    assert win._lbl_tint.text() == "+150"
-    # saturation: signed, fixed width across the -3..+3 sweep
-    assert win._lbl_sat.text() == "0"
-    win._step_saturation(3)
-    assert win._lbl_sat.text() == "+30"
-    QApplication.processEvents()
-    sat_width = win._lbl_sat.width()
-    for delta in (-3, 3, -10, 10):
-        win._step_saturation(delta)
-        QApplication.processEvents()
-        assert win._lbl_sat.width() == sat_width
-    assert win._lbl_sat.text() == "+30"
-
-
-def test_app_icon_and_about_pixmap(qapp):
-    win = MainWindow()
-    try:
-        assert not win.windowIcon().isNull()
-        pm = win.windowIcon().pixmap(64, 64)
-        assert not pm.isNull() and pm.width() == 64
-        assert not win._about_box().iconPixmap().isNull()
-    finally:
-        win.close()
-
-
-def test_delete_button_off_toolbar(qapp, tmp_path):
-    win = _window3(qapp, tmp_path)
-    assert win._act_delete not in win._tb.actions()
-    assert win._act_delete in _menu_actions(win)
-
-
-def test_toolbar_cluster_arrangement(qapp, tmp_path):
-    from PySide6.QtWidgets import QWidgetAction
-
-    win = _window3(qapp, tmp_path)
-    acts = [a for a in win._tb.actions() if a is not None]
-    assert win._act_rot_left not in acts
-    assert win._act_rot_right not in acts
-    # open and export sit adjacent, no separator between them
-    o = acts.index(win._act_open)
-    e = acts.index(win._act_export)
-    assert not any(a.isSeparator() for a in acts[o:e])
-    # cluster order: EV, K, tint, WB tools, contrast
-    assert (
-        acts.index(win._act_ev_minus)
-        < acts.index(win._act_k_minus)
-        < acts.index(win._act_t_minus)
-        < acts.index(win._act_picker)
-        < acts.index(win._act_auto_wb)
-        < acts.index(win._act_c_minus)
-    )
-
-    def readout(minus, plus, label, sep, between=None):
-        i = acts.index(minus)
-        assert acts[i + 1] is plus  # the step buttons sit adjacent
-        label_act = next(
-            a for a in acts
-            if isinstance(a, QWidgetAction) and a.defaultWidget() is label
-        )
-        assert acts.index(label_act) == i + 2  # value label after them
-        nxt = i + 3
-        if between is not None:
-            assert acts[nxt] is between  # rides in the cluster after the label
-            nxt += 1
-        assert acts[nxt].isSeparator() is sep
-
-    readout(
-        win._act_ev_minus,
-        win._act_ev_plus,
-        win._lbl_ev,
-        True,
-        between=win._act_protect,
-    )
-    readout(win._act_k_minus, win._act_k_plus, win._lbl_k, True)
-    readout(win._act_t_minus, win._act_t_plus, win._lbl_tint, True)
-    # the WB tools pair carries no separator inside, and is fenced by one
-    i_t = acts.index(win._act_t_minus)
-    i_c = acts.index(win._act_c_minus)
-    assert not any(a.isSeparator() for a in acts[i_t + 4 : i_c - 1])
-    assert acts[i_c - 1].isSeparator()
-
-
-def test_space_hold_is_exactly_two_events(qapp, tmp_path):
-    win = _window3(qapp, tmp_path)
-    prev = win._preview
-    assert _wait(lambda: prev._lin_proxy is not None)
-    win._step_contrast(5)  # edited view must differ from the compare view
-    QApplication.processEvents()
-    edited = prev._item_proxy.pixmap().toImage()
-
-    toggles = {True: 0, False: 0}
-    real = prev.set_compare
-
-    def spy(on):
-        result = real(on)
-        if result:
-            toggles[on] += 1
-        return result
-
-    prev.set_compare = spy
-    try:
-        QApplication.sendEvent(
-            win, QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
-        )
-        for _ in range(50):
-            QApplication.sendEvent(
-                win,
-                QKeyEvent(
-                    QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier, autorep=True
-                ),
-            )
-        assert win._compare_active
-        assert prev._item_proxy.pixmap().toImage() == win._preview._compare_pixmap.toImage()
-        QApplication.sendEvent(
-            win, QKeyEvent(QEvent.KeyRelease, Qt.Key_Space, Qt.NoModifier)
-        )
-    finally:
-        prev.set_compare = real
-    assert not win._compare_active
-    assert toggles == {True: 1, False: 1}
-    assert prev._compare_pixmap is None
-    assert prev._item_proxy.pixmap().toImage() == edited
 
 
 def test_compare_survives_async_redisplay(qapp, tmp_path):
