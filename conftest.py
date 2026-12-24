@@ -36,6 +36,7 @@ it belongs.
 """
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -101,6 +102,28 @@ def _pin_scratch_dir() -> None:
 _pin_scratch_dir()
 
 
+# --- test scratch cleanup -------------------------------------------------
+# Nothing in the suite removes the directories it creates with
+# tempfile.mkdtemp(), so every run leaves tmp*/, shutterbox-grad-*/ and
+# shutterbox-win-*/ dirs behind in the scratch location. Wrap mkdtemp to
+# remember what was created and remove all of it when the session ends.
+# The wrapper is installed here, before any test module is imported, and
+# every test module uses the ``import tempfile`` attribute style, so all
+# call sites (including module-level caches like test_ui._GRAD_DIR) are
+# covered. Under xdist each worker process tracks and cleans its own dirs.
+_created_scratch: list[str] = []
+_real_mkdtemp = tempfile.mkdtemp
+
+
+def _tracking_mkdtemp(*args, **kwargs):
+    path = _real_mkdtemp(*args, **kwargs)
+    _created_scratch.append(path)
+    return path
+
+
+tempfile.mkdtemp = _tracking_mkdtemp
+
+
 def pytest_configure(config) -> None:
     """Keep a relative ``--basetemp`` from resolving into the repo root.
 
@@ -125,3 +148,10 @@ def pytest_configure(config) -> None:
         stacklevel=2,
     )
     config.option.basetemp = str(relocated)
+
+
+def pytest_sessionfinish(session, exitstatus) -> None:
+    """Remove every tempfile.mkdtemp() directory created during the run."""
+    for path in _created_scratch:
+        shutil.rmtree(path, ignore_errors=True)
+    _created_scratch.clear()

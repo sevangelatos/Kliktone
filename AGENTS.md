@@ -28,4 +28,8 @@ Rules:
   (`pytest-of-*/`, `tmp*/`, `shutterbox-grad-*/`, `shutterbox-win-*/`), they
   are stale: safe to delete, and gitignored either way.
 - Scratch under `.shutterbox-tmp` (workspace root) is expected in restricted
-  environments; it is not repo clutter.
+  environments; it is not repo clutter. The suite removes its `mkdtemp()`
+  directories at session end, so that tree stays small on its own.
+- The app's fallback settings dir (`.Shutterbox` beside the repo, used when
+  the native QSettings backend denies writes) is likewise not repo clutter;
+  it is gitignored.

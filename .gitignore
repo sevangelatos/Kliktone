@@ -21,3 +21,8 @@ dist/
 /shutterbox-grad-*/
 /shutterbox-win-*/
 /.shutterbox-tmp/
+
+# App settings fallback (QSettings IniFormat backend) that the app uses when
+# the native one denies writes; it lands beside the project tree in
+# restricted environments. Not repo content -- ignore it if it appears here.
+/.Shutterbox/
