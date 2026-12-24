@@ -174,12 +174,14 @@ class ExportDialog(QDialog):
 
     def values(self) -> dict:
         downscale = self._downscale.isChecked()
+        # dst falls back the way Browse starts when the field is empty:
+        # Path("") would resolve to "." and export into the process CWD
         return {
             "fmt": "HEIC" if self._rb_heic.isChecked() else "JPEG",
             "quality": self._quality.value(),
             "downscale": downscale,
             "cap": self._cap.value() if downscale else None,
-            "dst_dir": Path(self._dest.text()),
+            "dst_dir": Path(self._dest.text() or str(self._src.parent)),
             "passthrough": self._passthrough.isChecked(),
         }
 

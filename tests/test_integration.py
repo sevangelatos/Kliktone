@@ -374,6 +374,15 @@ def test_dialog_preset_downscale_consistency(qapp):
     assert not dlg._cap.isEnabled()
 
 
+def test_dialog_empty_destination_falls_back_to_photo_dir(qapp):
+    # an empty field would resolve to Path(".") and export into the CWD
+    dlg = ExportDialog("/tmp/x/photo.jpg")
+    dlg._dest.setText("")
+    assert dlg.values()["dst_dir"] == Path("/tmp/x")
+    dlg._dest.setText("/tmp/other")
+    assert dlg.values()["dst_dir"] == Path("/tmp/other")
+
+
 def _reset_passthrough_setting():
     QSettings().remove("export/passthrough")
     QSettings().sync()
