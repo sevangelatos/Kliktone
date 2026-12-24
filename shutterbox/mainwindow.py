@@ -1,6 +1,6 @@
 """Main window: toolbar, image list, preview, status bar and all wiring.
 
-Toolbar (plan Rev 5 layout): collapse | Open | Export | Undo / Redo / Reset |
+Toolbar: collapse | Open | Export | Undo / Redo / Reset |
 Copy / Paste | Rotate left / right | Picker | exposure -/+ | temperature -/+ |
 tint -/+ | contrast -/+ | shadows -/+ | Delete … spacer … | zoom out / fit /
 1:1 / zoom in / %. The
@@ -11,7 +11,7 @@ session-only, seeded at the sidecar baseline (cross-session undo floor).
 Delete moves JPEGs and their sidecars to the system trash via send2trash
 (Recycle Bin on Windows, Trash on macOS, gio/freedesktop on Linux); HEIC
 twins are never touched. Export renders full-res with edits on a worker
-thread and carries metadata via exiftool (Probe 2).
+thread and carries metadata via exiftool.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -45,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import exporter
+from . import external_editor
 from . import filemgr
 from . import icons
 from . import exifinfo
@@ -90,12 +92,12 @@ def _fmt_val(val: float, suffix: str, prec: int = 0) -> str:
 
 
 class _ExportBatchSignals(QObject):
-    file_done = Signal(int, object, object)  # dispatch index, src, out path
+    file_done = Signal(int, object, object, object)  # index, src, out path, sidecar warning
     file_failed = Signal(int, object, object)  # dispatch index, src, error str
 
 
 class _ExportFileJob(QRunnable):
-    """Export one file on the dedicated pool (decision 17).
+    """Export one file on the dedicated pool.
 
     One job per file so up to maxThreadCount run concurrently; per-file
     failures are reported through ``file_failed`` and the batch continues.
@@ -114,6 +116,7 @@ class _ExportFileJob(QRunnable):
         if getattr(self._signals, "cancelled", False):
             self._signals.file_failed.emit(self._index, self._src, "cancelled")
             return
+        sidecar_warnings: list[str] = []
         try:
             out = exporter.export(
                 self._src,
@@ -124,11 +127,17 @@ class _ExportFileJob(QRunnable):
                 cap=self._opts["cap"],
                 passthrough=self._opts["passthrough"],
                 overwrite=self._opts.get("overwrite", False),
+                on_sidecar_warning=sidecar_warnings.append,
             )
         except Exception as exc:  # ExportError and anything else
             self._signals.file_failed.emit(self._index, self._src, str(exc))
             return
-        self._signals.file_done.emit(self._index, self._src, str(out))
+        self._signals.file_done.emit(
+            self._index,
+            self._src,
+            str(out),
+            sidecar_warnings[0] if sidecar_warnings else None,
+        )
 
 
 class MainWindow(QMainWindow):
@@ -142,6 +151,9 @@ class MainWindow(QMainWindow):
         apply_theme(QApplication.instance(), self._theme)
 
         self._path: str | None = None
+        # (mtime_ns, size) of the file behind self._path at load time; a
+        # mismatch on window re-activation means an external editor saved.
+        self._file_stamp: tuple[int, int] | None = None
         self._favorite = False  # current image's star, mirrored in the toolbar
         self._scan_dir: Path | None = None
         self._edits = Edits()
@@ -161,13 +173,13 @@ class MainWindow(QMainWindow):
         self._build_ui()
         app = QApplication.instance()
         if app is not None:
-            app.installEventFilter(self)  # hold-to-compare (decision 20)
+            app.installEventFilter(self)  # hold-to-compare
         self._refresh_edit_ui()
 
     # -- construction ------------------------------------------------------------
     def _build_ui(self) -> None:
         self._icon_actions: list[tuple[QAction, str]] = []
-        # decision 17: export batches run on their own pool, capped at 8
+        # export batches run on their own pool, capped at 8
         self._export_pool = QThreadPool(self)
         self._export_pool.setMaxThreadCount(8)
         central = QFrame(self)
@@ -194,9 +206,8 @@ class MainWindow(QMainWindow):
         self.addToolBar(Qt.TopToolBarArea, tb)
         self._tb = tb
 
-        # Approved layout (plan Rev 5): collapse button at the full left,
-        # adjacent to the image list; zoom cluster at the full right after
-        # the expanding spacer.
+        # Layout: collapse button at the full left, adjacent to the image
+        # list; zoom cluster at the full right after the expanding spacer.
         self._act_collapse = self._action(
             "layout-sidebar", "Collapse panel (Ctrl+B)", self._toggle_panel
         )
@@ -274,7 +285,7 @@ class MainWindow(QMainWindow):
         self._fit_label(self._lbl_c, _fmt_val(STRENGTH_MAX, ""))
         self._fit_label(self._lbl_s, _fmt_val(STRENGTH_MAX, ""))
         self._fit_label(self._lbl_sat, _fmt_val(STRENGTH_MAX, ""))
-        # Clicking a value label resets its own row to neutral (plan D14).
+        # Clicking a value label resets its own row to neutral.
         self._row_reset = {
             self._lbl_ev: "ev",
             self._lbl_k: "k",
@@ -374,7 +385,7 @@ class MainWindow(QMainWindow):
         self._act_favorite.setShortcut("S")
         tb.addAction(self._act_favorite)
 
-        # favorites-only filter: toolbar-only and session-only (plan D5).
+        # favorites-only filter: toolbar-only and session-only.
         # toggled, not triggered: programmatic setChecked must apply too.
         self._act_filter = QAction(icon("funnel-star"), "Favorites only", self)
         self._act_filter.setCheckable(True)
@@ -461,6 +472,14 @@ class MainWindow(QMainWindow):
         self._act_reveal = QAction("Show in file manager", self)
         self._act_reveal.triggered.connect(self._reveal_current)
 
+        self._act_open_external = QAction("Open with external editor", self)
+        self._act_open_external.triggered.connect(self._open_external_current)
+        self._act_choose_editor = QAction("Choose external editor…", self)
+        self._act_choose_editor.triggered.connect(self._choose_external_editor)
+        self._act_reset_editor = QAction("Reset to system default", self)
+        self._act_reset_editor.triggered.connect(self._reset_external_editor)
+        self._update_editor_actions()
+
         self._act_about = QAction("About", self)
         self._act_about.triggered.connect(self._about)
 
@@ -472,7 +491,11 @@ class MainWindow(QMainWindow):
         # and the list always reflects this session's opened folders.
         self._recent_menu = m_file.addMenu("Open &Recent")
         self._recent_menu.aboutToShow.connect(self._rebuild_recent_menu)
-        m_file.addActions([self._act_reveal, self._act_export, self._act_export_sel])
+        m_file.addActions(
+            [self._act_reveal, self._act_open_external, self._act_export, self._act_export_sel]
+        )
+        m_file.addSeparator()
+        m_file.addActions([self._act_choose_editor, self._act_reset_editor])
         m_file.addSeparator()
         m_file.addAction(self._act_quit)
         m_edit = menubar.addMenu("&Edit")
@@ -542,7 +565,7 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self._lbl_num)
         sb.addPermanentWidget(self._swatch)
         # Export progress lives in permanent widgets so showMessage text
-        # cannot stomp it (plan D8); both are hidden while idle.
+        # cannot stomp it; both are hidden while idle.
         self._export_bar = QProgressBar()
         self._export_bar.setFormat("Exporting %v/%m")
         self._export_bar.setFixedWidth(200)
@@ -570,8 +593,8 @@ class MainWindow(QMainWindow):
         return act
 
     def event(self, e) -> bool:
-        # Dark mode follows the system palette (decision 18): cached icons
-        # keep the palette they were built with, so drop and re-set them.
+        # Dark mode follows the system palette: cached icons keep the
+        # palette they were built with, so drop and re-set them.
         # The preview backdrop is scheme-driven too (light = flat grey), so
         # dirty its viewport as well.
         if e.type() in (
@@ -592,11 +615,11 @@ class MainWindow(QMainWindow):
             act.setIcon(icon(icon_name))
 
     def closeEvent(self, event) -> None:
-        # Rev 6 decision 6: cancel every job source, then drain the pools
-        # (bounded) before the window — and its threads — die with it.
+        # Cancel every job source, then drain the pools (bounded) before
+        # the window — and its threads — die with it.
         self._list.shutdown()
         self._preview.shutdown()
-        # decision 17: let in-flight export jobs wind down before the pool
+        # let in-flight export jobs wind down before the pool
         sig = self._export_batch_signals
         if sig is not None:
             sig.cancelled = True
@@ -656,7 +679,7 @@ class MainWindow(QMainWindow):
             return  # nothing to reset: no undo entry, no write
         self._commit(new)
 
-    # -- favorites (plan D1/D2) ---------------------------------------------------
+    # -- favorites ----------------------------------------------------------------
     def _toggle_favorite(self) -> None:
         if self._path is None:
             return
@@ -710,7 +733,7 @@ class MainWindow(QMainWindow):
             return
         self._commit(new)
 
-    # -- favorites-only filter (plan D5/D3/D4) ---------------------------------
+    # -- favorites-only filter -------------------------------------------------
     def _toggle_filter(self, checked: bool) -> None:
         self._list.set_favorite_filter(checked)
         if checked:
@@ -724,7 +747,7 @@ class MainWindow(QMainWindow):
         self._refresh_edit_ui()
 
     def _select_nearest_favorite(self, visible: list[str]) -> None:
-        """Keep a visible current image, else the nearest favorite (D3)."""
+        """Keep a visible current image, else the nearest favorite."""
         cur_row = self._list.row_of(self._path)
         if self._path in visible and cur_row is not None:
             return
@@ -843,8 +866,8 @@ class MainWindow(QMainWindow):
             self._clear_current()
             return 0
         self.statusBar().showMessage(f"{n} JPEGs in {directory}", 8000)
-        # Decision 24: a refresh keeps the current image when it survives;
-        # otherwise the row nearest the old position is selected.
+        # A refresh keeps the current image when it survives; otherwise the
+        # row nearest the old position is selected.
         row = self._list.row_of(old_path)
         if row is None:
             row = min(max(old_row, 0), n - 1)
@@ -890,6 +913,12 @@ class MainWindow(QMainWindow):
             act_reveal.triggered.connect(
                 lambda _=False, p=item.data(Qt.ItemDataRole.UserRole): self._reveal_path(p)
             )
+        act_open_ext = menu.addAction(icon("arrow-forward-up"), "Open with external editor")
+        act_open_ext.setEnabled(item is not None)
+        if item is not None:
+            act_open_ext.triggered.connect(
+                lambda _=False, p=item.data(Qt.ItemDataRole.UserRole): self._open_with_external(p)
+            )
         return menu
 
     def _reveal_current(self) -> None:
@@ -904,6 +933,47 @@ class MainWindow(QMainWindow):
         except filemgr.RevealError as exc:
             self.statusBar().showMessage(str(exc), 8000)
 
+    def _open_external_current(self) -> None:
+        self._open_with_external(self._path)
+
+    def _open_with_external(self, path) -> None:
+        if path is None:
+            self.statusBar().showMessage("no image to open", 4000)
+            return
+        editor = external_editor.load_editor()
+        saved = external_editor.saved_editor()
+        if saved is not None and editor is None:
+            self.statusBar().showMessage(
+                f"external editor {saved} no longer exists; using the system default", 8000
+            )
+        try:
+            external_editor.open_with_editor(path, editor=editor)
+        except external_editor.ExternalEditorError as exc:
+            self.statusBar().showMessage(str(exc), 8000)
+
+    def _choose_external_editor(self) -> None:
+        if sys.platform == "win32":
+            filter_ = "Programs (*.exe);;All files (*)"
+        else:
+            filter_ = "All files (*)"
+        path, _sel = QFileDialog.getOpenFileName(self, "Choose external editor", "", filter_)
+        if not path:
+            return
+        p = Path(path)
+        if not p.is_file() or (sys.platform != "win32" and not os.access(p, os.X_OK)):
+            self.statusBar().showMessage(f"{p} is not an executable program", 8000)
+            return
+        external_editor.save_editor(p)
+        self._update_editor_actions()
+
+    def _reset_external_editor(self) -> None:
+        external_editor.clear_editor()
+        self._update_editor_actions()
+        self.statusBar().showMessage("external editor reset to the system default", 4000)
+
+    def _update_editor_actions(self) -> None:
+        self._act_reset_editor.setEnabled(external_editor.saved_editor() is not None)
+
     # -- image lifecycle ---------------------------------------------------------------
     def _selection_changed(self) -> None:
         paths = self._list.selected_paths()
@@ -913,6 +983,7 @@ class MainWindow(QMainWindow):
     def open_image(self, path: str) -> None:
         self._compare_stop()
         self._path = path
+        self._file_stamp = self._stamp_of(path)
         edits, fav, warn = load_full(path)
         self._favorite = fav
         self._update_favorite_action()
@@ -925,9 +996,8 @@ class MainWindow(QMainWindow):
             self._stacks[path] = stack
         self._edits = stack.current
         self._preview.load(path)
-        # Decision 21: push the new image's edits into the preview, or the
-        # proxy renders through the previous image's edits until the next
-        # edit action.
+        # Push the new image's edits into the preview, or the proxy renders
+        # through the previous image's edits until the next edit action.
         self._preview.set_edits(self._edits)
         self._update_number()
         self._update_info_bar()
@@ -937,6 +1007,41 @@ class MainWindow(QMainWindow):
         if self._path is None:
             return None
         return self._stacks.get(self._path)
+
+    @staticmethod
+    def _stamp_of(path: str) -> tuple[int, int] | None:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
+    def changeEvent(self, event) -> None:
+        # An external editor may have saved over the current image while the
+        # window was away: reload when the file changed on disk. Platforms
+        # disagree on how activation is reported: some send WindowActivate,
+        # some X11 sessions only send ActivationChange -- which fires on
+        # deactivation too, hence the isActiveWindow() guard. Both paths are
+        # idempotent via the stamp.
+        if event.type() == QEvent.Type.WindowActivate or (
+            event.type() == QEvent.Type.ActivationChange and self.isActiveWindow()
+        ):
+            self._reload_if_changed()
+        super().changeEvent(event)
+
+    def _reload_if_changed(self) -> None:
+        if self._path is None:
+            return
+        stamp = self._stamp_of(self._path)
+        if stamp is None or stamp == self._file_stamp:
+            return  # gone or untouched: nothing to reload
+        self.open_image(self._path)  # re-stamps and keeps sidecar edits
+        # The editor may still have been mid-write when we stamped and
+        # loaded: if the file changed again during the load, reload once
+        # more. An editor still writing converges on the next activation.
+        after = self._stamp_of(self._path)
+        if after is not None and after != self._file_stamp:
+            self.open_image(self._path)
 
     # -- edit actions --------------------------------------------------------------------
     def _step_exposure(self, n: int) -> None:
@@ -958,7 +1063,7 @@ class MainWindow(QMainWindow):
         self._commit(self._edits.with_saturation_steps(n))
 
     def _nav(self, delta: int) -> None:
-        """Left/Right navigation with wrap at both ends (decision 14)."""
+        """Left/Right navigation with wrap at both ends."""
         n = self._list.count()
         if n == 0:
             return
@@ -1026,7 +1131,7 @@ class MainWindow(QMainWindow):
         self._lbl_num.setText(f"{row + 1}/{len(vis)}" if vis else "–/–")
 
     def _rotate(self, direction: str) -> None:
-        """Rotate the current image one quarter-turn (decision 7).
+        """Rotate the current image one quarter-turn.
 
         The Orientation tag is composed on disk; pixels are untouched.
         The preview re-decodes under the new tag and the row's thumbnail is
@@ -1040,6 +1145,9 @@ class MainWindow(QMainWindow):
         except rotate.RotateError as exc:
             self.statusBar().showMessage(str(exc), 8000)
             return
+        # rotation rewrote the file; refresh the stamp so _reload_if_changed
+        # does not treat our own write as an external change
+        self._file_stamp = self._stamp_of(self._path)
         self._preview.load(self._path)
         self._preview.set_edits(self._edits)
         self._list.invalidate_thumb(self._path)
@@ -1119,7 +1227,7 @@ class MainWindow(QMainWindow):
         """Reset the selection (or the current image alone) to default edits.
 
         Batch over the selection with per-target undo and sidecar writes;
-        rotation lives in the EXIF tag and is excluded (decision 16).
+        rotation lives in the EXIF tag and is excluded.
         """
         targets = self._list.selected_paths() or ([self._path] if self._path else [])
         if not targets:
@@ -1187,8 +1295,8 @@ class MainWindow(QMainWindow):
         self._preview.set_compare(False)
 
     def _release_toolbar_focus(self) -> None:
-        """Decision 20: a toolbar button must not keep focus after activation,
-        or the next Space would re-activate it instead of comparing."""
+        """A toolbar button must not keep focus after activation, or the
+        next Space would re-activate it instead of comparing."""
         fw = QApplication.focusWidget()
         if fw is not None and self._tb.isAncestorOf(fw):
             self._preview.setFocus(Qt.OtherFocusReason)
@@ -1280,11 +1388,9 @@ class MainWindow(QMainWindow):
         if patch.size == 0:
             return
         mean = patch.reshape(-1, 3).mean(axis=0)
-        try:
-            gains = gains_from_mean(mean)
-        except Exception:
-            self.statusBar().showMessage("cannot sample that patch", 5000)
-            return
+        # gains_from_mean returns None for non-finite or degenerate means;
+        # it never raises, so there is nothing to catch here
+        gains = gains_from_mean(mean)
         if gains is None:
             self.statusBar().showMessage("cannot sample that patch", 5000)
             return
@@ -1292,8 +1398,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"patch already neutral at {x},{y}", 6000)
             return
         new = dataclasses.replace(self._edits, wb_gain=tuple(gains))
-        self._commit(new)  # exact gains as ONE undo step (decision 6)
-        k, tint = new.temperature_k, new.tint  # display-only readout (decision 2)
+        self._commit(new)  # exact gains as ONE undo step
+        k, tint = new.temperature_k, new.tint  # display-only readout
         srgb = (np.clip(linear_to_srgb(mean.reshape(1, 1, 3)), 0, 1) * 255).astype(np.uint8)[0, 0]
         pm = QPixmap(16, 16)
         pm.fill(QColor(int(srgb[0]), int(srgb[1]), int(srgb[2])))
@@ -1376,6 +1482,7 @@ class MainWindow(QMainWindow):
 
     def _clear_current(self) -> None:
         self._path = None
+        self._file_stamp = None
         self._edits = Edits()
         self._preview.clear()
         self._swatch.hide()
@@ -1479,8 +1586,8 @@ class MainWindow(QMainWindow):
                 )
             )
 
-    def _on_export_file_done(self, index, src, out) -> None:
-        self._export_agg["results"][index] = ("ok", str(out))
+    def _on_export_file_done(self, index, src, out, warning) -> None:
+        self._export_agg["results"][index] = ("ok", str(out), warning)
         self._export_tick()
 
     def _on_export_file_failed(self, index, src, err) -> None:
@@ -1506,6 +1613,7 @@ class MainWindow(QMainWindow):
                     r[1] for r in results if r[0] == "fail" and r[1][1] != "cancelled"
                 ],
                 "cancelled": cancelled,
+                "warnings": [r[2] for r in results if r[0] == "ok" and r[2]],
             }
         )
 
@@ -1515,7 +1623,7 @@ class MainWindow(QMainWindow):
         self._export_bar.setValue(done)
 
     def _cancel_exports(self) -> None:
-        """Plan D7: queued files abort at start; in-flight files finish."""
+        """Queued files abort at start; in-flight files finish."""
         if self._export_batch_signals is not None:
             self._export_batch_signals.cancelled = True
         self._export_cancel.setEnabled(False)
@@ -1539,10 +1647,16 @@ class MainWindow(QMainWindow):
     def _export_summary(self, report: dict) -> None:
         ok, failures = report["ok"], report["failures"]
         cancelled = report.get("cancelled", [])
+        warnings = report.get("warnings", [])
         total = len(ok) + len(failures) + len(cancelled)
         lines = [f"Exported {len(ok)} of {total} images."]
         if cancelled:
             lines.append(f"{len(cancelled)} cancelled.")
+        if warnings:
+            lines.append(
+                f"{len(warnings)} file(s) had an unreadable sidecar and were "
+                "exported without edits."
+            )
         if failures:
             name, err = failures[0]
             lines.append(f"First error: {name}: {err}")

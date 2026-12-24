@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
             win,
             "exiftool missing",
             "exiftool was not found on PATH: export and rotation will be "
-            "unavailable until it is installed.",
+            "unavailable until it is installed.\n\n" + runtime.install_hint(),
         )
 
     directory = argv[0] if argv else ""
@@ -84,7 +84,10 @@ def main(argv: list[str] | None = None) -> int:
         last = QSettings().value(LAST_DIR_KEY, "")
         if last and Path(str(last)).is_dir():
             directory = str(last)
-    if directory and Path(directory).is_dir():
-        win.open_directory(directory)
+    if directory:
+        if Path(directory).is_dir():
+            win.open_directory(directory)
+        else:
+            win.statusBar().showMessage(f"not a folder: {directory}", 8000)
 
     return app.exec()

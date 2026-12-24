@@ -1,6 +1,6 @@
-"""Stage 2 UI tests (offscreen Qt).
+"""UI tests (offscreen Qt).
 
-Covers the plan's Stage-2 checks: icons non-null + attribution present,
+Covers icons non-null + attribution present,
 transformation mode rules (Smooth != 1:1, Fast at 1:1), pixel-exactness at
 1:1 with integer pan, fit centring, zoom clamps, and the failure cases
 (empty directory, corrupt JPEG skipped with a status message).
@@ -21,6 +21,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt, QRect, QSettings, QSize, QEvent
 from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette, QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
+from shutterbox import external_editor
 from shutterbox.icons import available_icons, icon, refresh as icons_refresh
 from shutterbox.imagelist import SORT_BY_FILENAME_KEY, _STAR_FILLED, sort_by_filename_enabled, ImageList
 from shutterbox.mainwindow import MainWindow
@@ -388,8 +389,7 @@ def test_picker_cursor_shape(qapp, tmp_path):
     assert prev.viewport().cursor().shape() == Qt.ArrowCursor
 
 
-# -- Stage 2: menus, shortcuts, navigation, zoom controls, sort, refresh ---------
-
+# -- menus, shortcuts, navigation, zoom controls, sort, refresh ------------------
 EXPECTED_SHORTCUTS = {
     "_act_open": ["Ctrl+O"],
     "_act_export": ["Ctrl+E"],
@@ -431,7 +431,8 @@ EXPECTED_SHORTCUTS = {
     "_act_rot_right": ["Ctrl+Right"],
 }
 # the View > Theme entries are deliberately menu-only: no icons, no shortcuts
-NO_SHORTCUT = {"_act_about", "_act_reveal", "_act_theme_light", "_act_theme_dark", "_act_theme_system"}
+NO_SHORTCUT = {"_act_about", "_act_reveal", "_act_theme_light", "_act_theme_dark", "_act_theme_system",
+               "_act_open_external", "_act_choose_editor", "_act_reset_editor"}
 # the approved menu tree carries no picker entry; it is toolbar-only
 TOOLBAR_ONLY = {"_act_picker", "_act_favorite", "_act_filter"}
 
@@ -624,7 +625,7 @@ def test_saturation_and_shadows_shortcut_directions(qapp, tmp_path):
     win._act_sat_plus.trigger()
     win._act_sat_plus.trigger()
     assert win._edits.saturation == 10
-    # Alt+Up steps +10 and Alt+Down steps -10 (plan D13 flips the old pair)
+    # Alt+Up steps +10 and Alt+Down steps -10
     win._act_s_plus.trigger()
     assert win._edits.shadows == 10
     win._act_s_minus.trigger()
@@ -1220,7 +1221,7 @@ def test_sort_capture_time_default_and_toggle(qapp, tmp_path):
     _write_capture_jpeg(tmp_path / "c.jpg", "2021:01:01 10:00:00")  # tie on time
     lst = ImageList()
     assert lst.open_directory(tmp_path) == 3
-    # Rev 6: capture-time keys arrive on a worker; the list shows filename
+    # capture-time keys arrive on a worker; the list shows filename
     # order first and reshuffles once the batch lands
     capture_order = ["b.jpg", "a.jpg", "c.jpg"]
     assert _wait(
@@ -1367,7 +1368,7 @@ def _has_dot(win, path) -> bool:
 
 
 def test_marker_recomposes_after_eviction_on_every_mutation_path(qapp, tmp_path):
-    """Rev 6 decision 7: an edit whose thumb was LRU-evicted still recomposes
+    """An edit whose thumb was LRU-evicted still recomposes
     the dot, because refresh_marker re-queues the miss instead of dropping it.
     Covered for every path that writes a sidecar."""
     a = _rect_jpeg(tmp_path / "a.jpg", 200, 100)
@@ -1412,7 +1413,7 @@ def test_marker_recomposes_after_eviction_on_every_mutation_path(qapp, tmp_path)
 
 
 def test_stale_thumb_decode_is_dropped(qapp, tmp_path):
-    """Rev 6: a thumb job in flight while the file rotates must not re-cache
+    """A thumb job in flight while the file rotates must not re-cache
     the pre-rotation image once the invalidation bump lands."""
     p = _rect_jpeg(tmp_path / "a.jpg", 200, 100)
     win = MainWindow()
@@ -1482,7 +1483,7 @@ def test_info_bar_text_and_recompute(qapp, tmp_path):
     win._nav(1)
     assert _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
     assert win._lbl_info.text() == text
-    # recomputed after a refresh too (decision 24)
+    # recomputed after a refresh too
     win.open_directory(tmp_path)
     QApplication.processEvents()
     assert win._lbl_info.text() == text
@@ -1532,3 +1533,216 @@ def test_dark_mode_icons_invert(qapp):
         icons_refresh()
     assert light == HIST_LIGHT
     assert darkened == HIST_DARK
+
+
+# -- external editor ----------------------------------------------------------------
+def _reset_external_editor():
+    QSettings().remove(external_editor.EDITOR_KEY)
+    QSettings().sync()
+
+
+def _single_image_window(qapp, tmp_path):
+    _gradient_jpeg(tmp_path / "a.jpg")
+    win = MainWindow()
+    win.show()
+    win.open_directory(tmp_path)
+    assert _wait(lambda: win._path is not None)
+    assert _wait(lambda: not win._preview.display_pixmap().isNull()), \
+        "preview pixmap never rendered"
+    return win
+
+
+def test_external_editor_actions_and_reset_state(qapp, tmp_path):
+    _reset_external_editor()
+    win = MainWindow()
+    menus = _menu_actions(win)
+    assert win._act_open_external in menus
+    assert win._act_choose_editor in menus
+    assert win._act_reset_editor in menus
+    # nothing configured yet: reset is inert
+    assert not win._act_reset_editor.isEnabled()
+    editor = tmp_path / "myeditor"
+    editor.write_text("")
+    external_editor.save_editor(editor)
+    win._update_editor_actions()
+    assert win._act_reset_editor.isEnabled()
+    _reset_external_editor()
+
+
+def test_choose_external_editor_dialog(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    _reset_external_editor()
+    editor = tmp_path / "myeditor"
+    editor.write_text("")
+    editor.chmod(0o755)
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(editor), ""))
+    )
+    win = MainWindow()
+    win._act_choose_editor.trigger()
+    assert external_editor.load_editor() == str(editor)
+    assert win._act_reset_editor.isEnabled()
+    win._act_reset_editor.trigger()
+    assert external_editor.saved_editor() is None
+    assert not win._act_reset_editor.isEnabled()
+    _reset_external_editor()
+
+
+def test_choose_external_editor_rejects_non_program(qapp, tmp_path, monkeypatch):
+    import sys
+
+    if sys.platform == "win32":
+        pytest.skip("the executable-bit check is POSIX-only")
+    from PySide6.QtWidgets import QFileDialog
+
+    _reset_external_editor()
+    plain = tmp_path / "notes.txt"
+    plain.write_text("not a program")
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (str(plain), ""))
+    )
+    win = MainWindow()
+    win._act_choose_editor.trigger()
+    assert external_editor.saved_editor() is None
+    assert "not an executable" in win.statusBar().currentMessage()
+    _reset_external_editor()
+
+
+def _record_opens(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        external_editor,
+        "open_with_editor",
+        lambda path, *, editor=None, **kw: calls.append((str(path), editor)),
+    )
+    return calls
+
+
+def test_open_external_uses_configured_editor(qapp, tmp_path, monkeypatch):
+    calls = _record_opens(monkeypatch)
+    _reset_external_editor()
+    win = _single_image_window(qapp, tmp_path)
+    editor = tmp_path / "myeditor"
+    editor.write_text("")
+    external_editor.save_editor(editor)
+    win._act_open_external.trigger()
+    assert calls == [(str(tmp_path / "a.jpg"), str(editor))]
+    _reset_external_editor()
+
+
+def test_open_external_stale_editor_falls_back(qapp, tmp_path, monkeypatch):
+    calls = _record_opens(monkeypatch)
+    _reset_external_editor()
+    win = _single_image_window(qapp, tmp_path)
+    gone = tmp_path / "gone-editor"  # saved but never created -> stale
+    external_editor.save_editor(gone)
+    win._act_open_external.trigger()
+    # stale path reads as None: the system default takes over ...
+    assert calls == [(str(tmp_path / "a.jpg"), None)]
+    # ... and the status bar explains the substitution
+    assert "system default" in win.statusBar().currentMessage()
+    _reset_external_editor()
+
+
+def test_open_external_without_image(qapp, monkeypatch):
+    calls = _record_opens(monkeypatch)
+    win = MainWindow()
+    win._act_open_external.trigger()
+    assert calls == []
+    assert "no image" in win.statusBar().currentMessage()
+
+
+def test_context_menu_open_external(qapp, tmp_path, monkeypatch):
+    calls = _record_opens(monkeypatch)
+    win = _single_image_window(qapp, tmp_path)
+    menu = win._build_list_menu(win._list.item(0))
+    acts = [a for a in menu.actions() if a.text() == "Open with external editor"]
+    assert len(acts) == 1
+    assert acts[0].isEnabled()
+    acts[0].trigger()
+    assert calls == [(str(tmp_path / "a.jpg"), None)]
+
+
+def test_reload_on_window_activate(qapp, tmp_path):
+    win = _single_image_window(qapp, tmp_path)
+    src = Path(win._path)
+    assert win._preview.display_pixmap().width() == 200
+    # a committed Shutterbox edit must survive an external rewrite
+    win._act_ev_plus.trigger()
+    ev = win._edits.exposure_ev
+    assert ev != 0.0
+    # an external editor saves a different image over the file
+    Image.new("RGB", (64, 32), (255, 0, 0)).save(src, quality=95)
+    win.changeEvent(QEvent(QEvent.Type.WindowActivate))
+    # the reload is async (preview re-decodes): wait for the new dimensions
+    assert _wait(lambda: win._preview.display_pixmap().width() == 64), \
+        "external change never reloaded"
+    assert win._edits.exposure_ev == ev
+
+
+def test_reload_on_activation_change(qapp, tmp_path, monkeypatch):
+    # some platforms report activation only as ActivationChange, never
+    # WindowActivate; stub isActiveWindow() so the test does not depend on
+    # the platform's activation reporting
+    win = _single_image_window(qapp, tmp_path)
+    monkeypatch.setattr(win, "isActiveWindow", lambda: True)
+    src = Path(win._path)
+    Image.new("RGB", (64, 32), (255, 0, 0)).save(src, quality=95)
+    win.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert _wait(lambda: win._preview.display_pixmap().width() == 64), \
+        "external change never reloaded"
+
+
+def test_reload_retries_when_file_changes_during_load(qapp, tmp_path, monkeypatch):
+    # An external editor may still be mid-write when activation stamps the
+    # file. Simulate the write completing during the load: the recorded
+    # stamp must track the final file, not the mid-write snapshot.
+    win = _single_image_window(qapp, tmp_path)
+    src = Path(win._path)
+    Image.new("RGB", (64, 32), (255, 0, 0)).save(src, quality=95)
+    from shutterbox.sidecar import load_full as real_load_full
+
+    wrote = []
+
+    def load_then_write(path):
+        result = real_load_full(path)
+        if not wrote:  # the editor finishes saving while we are loading
+            wrote.append(True)
+            Image.new("RGB", (32, 16), (0, 255, 0)).save(src, quality=95)
+        return result
+
+    monkeypatch.setattr("shutterbox.mainwindow.load_full", load_then_write)
+    win.changeEvent(QEvent(QEvent.Type.WindowActivate))
+    assert win._file_stamp == win._stamp_of(src)
+    assert _wait(lambda: win._preview.display_pixmap().width() == 32), \
+        "final contents never reloaded"
+
+
+def test_no_reload_when_file_unchanged(qapp, tmp_path):
+    win = _single_image_window(qapp, tmp_path)
+    win.changeEvent(QEvent(QEvent.Type.WindowActivate))
+    # a reload clears the preview synchronously inside changeEvent (the
+    # re-render is async), so an untouched file must leave the pixmap intact
+    assert not win._preview.display_pixmap().isNull()
+
+
+def test_activation_change_when_inactive_is_ignored(qapp, tmp_path, monkeypatch):
+    # ActivationChange fires on deactivation too; the isActiveWindow() guard
+    # must keep those from reloading. Offscreen's activation reporting is
+    # not dependable, so stub the platform query (mirrors the test above).
+    win = _single_image_window(qapp, tmp_path)
+    monkeypatch.setattr(win, "isActiveWindow", lambda: False)
+    src = Path(win._path)
+    Image.new("RGB", (64, 32), (255, 0, 0)).save(src, quality=95)
+    win.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    # a reload would clear the preview synchronously; the guard kept it,
+    # so the untouched pixmap is still there
+    assert not win._preview.display_pixmap().isNull()
+
+
+def test_activate_with_missing_file_is_noop(qapp, tmp_path):
+    win = _single_image_window(qapp, tmp_path)
+    Path(win._path).unlink()
+    win.changeEvent(QEvent(QEvent.Type.WindowActivate))  # must not raise
+    assert not win._preview.display_pixmap().isNull()

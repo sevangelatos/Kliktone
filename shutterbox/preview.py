@@ -1,10 +1,10 @@
-"""Zoom/pan preview with two-tier loading (Rev 6).
+"""Zoom/pan preview with two-tier loading.
 
 Tier 1 (fast): a draft-decoded proxy (libjpeg scale factor, then LANCZOS to
 PROXY_MAX) renders synchronously ~100 ms after a click, so pixels beat the
 full decode in the queue. Tier 2: the full decode + LANCZOS proxy lands ~1 s
-later and quietly sharpens the view. The full-res *render* is demand-only
-(Rev 6 decision 5): it runs when the view transitions to 1:1, or debounced
+later and quietly sharpens the view. The full-res *render* is demand-only:
+it runs when the view transitions to 1:1, or debounced
 while an existing full-res pixmap is warm and the edits change; culling at
 fit zoom never pays for it.
 
@@ -14,7 +14,7 @@ equal source coordinates in both tiers - the picker maps clicks straight to
 source pixels and fit/centre math is tier-independent. The full-res item is
 unscaled, hence pixel-exact at 1:1.
 
-Zoom rules (plan): manual range 1%-400%, wheel x1.25 per notch at the
+Zoom rules: manual range 1%-400%, wheel x1.25 per notch at the
 cursor, ``1`` = 100%, ``0``/``F`` = fit (fit is exempt from the floor),
 double-click toggles fit/1:1, drag-pan. Smooth (bilinear) whenever scale
 != 1, Fast (nearest) at exactly 1:1 with integer-pan snapping. Scrollbar
@@ -39,15 +39,15 @@ from PySide6.QtWidgets import (
 from . import histogram
 from .pipeline import DEFAULT_EDITS, Edits, linearise, load_jpeg, render
 
-PROXY_MAX = 1600  # plan caps the proxy at 2048; 1600 keeps sync re-render < 100 ms (Probe 3 budget)
+PROXY_MAX = 1600  # keeps the synchronous proxy re-render under ~100 ms
 HIST_W, HIST_H = 280, 140
 HIST_MARGIN = 8
 _HIST_COLORS = ((235, 70, 70), (70, 235, 90), (90, 140, 255))
-ZOOM_MIN, ZOOM_MAX = 0.01, 4.0  # plan Rev 5 decision 13: 1%-400%
+ZOOM_MIN, ZOOM_MAX = 0.01, 4.0
 WHEEL_STEP = 1.25
 DEBOUNCE_MS = 250
-# Light theme: flat neutral-grey backdrop behind the image (decision 18 keeps
-# the dark theme on the palette-driven default).
+# Light theme: flat neutral-grey backdrop behind the image; the dark theme
+# keeps the palette-driven default.
 LIGHT_BG = QColor(146, 146, 146)
 
 
@@ -84,7 +84,7 @@ class _Signals(QObject):
 
 
 class _FastProxyJob(QRunnable):
-    """Draft-decoded proxy for instant first pixels (Rev 6 decision 2).
+    """Draft-decoded proxy for instant first pixels.
 
     libjpeg scales the decode (typically 1/2 for a 16-24 MP file at this
     target), LANCZOS lands it at PROXY_MAX, and the LUT linearise makes the
@@ -106,7 +106,7 @@ class _FastProxyJob(QRunnable):
         try:
             with Image.open(self._path) as im:
                 # source dims come from the header, before draft(): the scene
-                # rect must be tier-independent (plan decision 13)
+                # rect must be tier-independent
                 w0, h0 = im.size
                 ori = im.getexif().get(274, 1)
                 im.draft("RGB", (PROXY_MAX, PROXY_MAX))
@@ -257,8 +257,8 @@ class Preview(QGraphicsView):
             super().drawBackground(painter, rect)
 
     def event(self, e) -> bool:
-        # The backdrop decision is palette/scheme-driven (decision 18); a
-        # palette/style change means it may have flipped, so repaint.
+        # The backdrop is palette/scheme-driven; a palette/style change
+        # means it may have flipped, so repaint.
         if e.type() in (
             QEvent.Type.PaletteChange,
             QEvent.Type.ApplicationPaletteChange,
@@ -361,18 +361,14 @@ class Preview(QGraphicsView):
         self._edits_gen += 1
         if self._lin_proxy is not None:
             self._render_proxy()
-        # Rev 6 decision 5: the full-res render is demand-only. While it is
-        # warm (user was at 1:1) keep it fresh debounced; otherwise wait for
-        # the 1:1 transition.
+        # The full-res render is demand-only. While it is warm (user was at
+        # 1:1) keep it fresh debounced; otherwise wait for the 1:1 transition.
         self._maybe_request_full(debounce=True)
 
-    # -- histogram overlay (plan D9) -------------------------------------------
+    # -- histogram overlay -----------------------------------------------------
     def set_histogram(self, enabled: bool) -> None:
         self._hist_enabled = bool(enabled)
         self._update_hist()
-        # the overlay paints from the view's paintEvent onto the viewport,
-        # which the viewport widget occludes: dirtying the view alone never
-        # reaches the screen until some other event repaints the viewport
         # the overlay paints from the view's paintEvent onto the viewport,
         # which the viewport widget occludes: dirtying only the view can be
         # clipped away onscreen, so dirty the viewport itself
@@ -429,8 +425,8 @@ class Preview(QGraphicsView):
 
     def _maybe_request_full(self, debounce: bool) -> None:
         warm = self._full_pixmap is not None
-        # decision 14: any scale above the proxy's linear scale upscales the
-        # proxy and must fall back to the full file
+        # any scale above the proxy's linear scale upscales the proxy and
+        # must fall back to the full file
         beyond_proxy = self._scale > self._proxy_scale + 1e-6
         if not (warm or beyond_proxy):
             return
@@ -558,8 +554,8 @@ class Preview(QGraphicsView):
         if vp.width() <= 0 or vp.height() <= 0:
             return
         scale = min(vp.width() / rect.width(), vp.height() / rect.height())
-        # fit is exempt from the zoom floor and from the demand rule: fit zoom
-        # never pays for the full-res render (Rev 6 decision 5)
+        # fit is exempt from the zoom floor and from the demand rule: fit
+        # zoom never pays for the full-res render
         self._apply_scale(scale, vp.rect().center(), demand_full=False)
 
     def set_zoom_100(self) -> None:
@@ -636,7 +632,7 @@ class Preview(QGraphicsView):
             return
         super().keyPressEvent(event)
 
-    # -- hold-to-compare (decision 20) ------------------------------------------
+    # -- hold-to-compare --------------------------------------------------------
     def analysis_frame(self) -> np.ndarray | None:
         """sRGB uint8 proxy at default edits, for white-balance analysis."""
         if self._lin_proxy is None:
@@ -687,7 +683,7 @@ class Preview(QGraphicsView):
 
     # -- accessors ----------------------------------------------------------------
     def shutdown(self) -> None:
-        """Cancel in-flight jobs so nothing emits into a dying app (Rev 6)."""
+        """Cancel in-flight jobs so nothing emits into a dying app."""
         self._signals.cancelled = True
         self._debounce.stop()
 

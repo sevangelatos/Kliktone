@@ -4,8 +4,8 @@ Pipeline per image: load JPEG (orientation baked) -> linearise -> render
 with the sidecar edits -> optional LANCZOS downscale in sRGB (never
 upscale) -> encode (JPEG q90 / HEIC q50 defaults) to a tmp file + rename
 -> exiftool metadata pass (``-TagsFromFile src -all:all``, orientation
-overridden to 1 plus XMP rotation tags per Probe 5, dimension tags
-updated, MakerNotes carried per Probe 2) -> mtime/atime set from the EXIF
+overridden to 1 plus XMP rotation tags, dimension tags
+updated, MakerNotes carried) -> mtime/atime set from the EXIF
 capture time (helper adapted from downscale_heic.py, which itself honours
 UTC offsets carried by the EXIF time).
 
@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -94,7 +95,7 @@ def capture_times_batch(paths) -> list[float | None]:
 
     piexif reads the APP1 segment per file without spawning a process, so
     the common case costs a small file read. Files it cannot parse fall
-    back to ONE exiftool call over just those paths (plan decision 23);
+    back to ONE exiftool call over just those paths;
     ``exiftool -j`` emits a JSON array in argument order and echoes the
     given path in SourceFile, so results are matched back by exact source
     path (separator-normalised; basename fallback). Paths are passed as
@@ -125,7 +126,10 @@ def capture_times_batch(paths) -> list[float | None]:
         )
     except (OSError, subprocess.SubprocessError):
         return results
-    entries = json.loads(proc.stdout)
+    try:
+        entries = json.loads(proc.stdout)
+    except ValueError:  # malformed or truncated JSON: leave the misses None
+        return results
     by_source: dict[str, float | None] = {}
     by_name: dict[str, float | None] = {}
     for entry in entries:
@@ -233,8 +237,8 @@ def _metadata_pass(dst: Path, src: Path, w: int, h: int) -> None:
 
     NOTE: this exiftool build misinterprets ``-Orientation=1`` and writes
     value 3 (verified: PIL reads back 3). The ``#`` numeric spelling writes
-    the intended 1 (verified: PIL reads back 1). Probe 5's XMP rotation
-    tags are overridden here by the same numeric spelling.
+    the intended 1 (verified: PIL reads back 1). The XMP rotation tags are
+    overridden here by the same numeric spelling.
     """
     cmd = [
         "exiftool",
@@ -303,6 +307,7 @@ def export(
     cap: int | None = None,
     passthrough: bool = False,
     overwrite: bool = False,
+    on_sidecar_warning: Callable[[str], None] | None = None,
 ) -> Path:
     """Export one image; returns the written path. Raises ExportError."""
     if not exiftool_available():
@@ -320,6 +325,8 @@ def export(
         raise ExportError(f"cannot create destination {dst_dir}: {exc}") from exc
 
     edits, _warn = load_sidecar(src)
+    if _warn and on_sidecar_warning is not None:
+        on_sidecar_warning(_warn)
     if (
         passthrough
         and fmt == "JPEG"

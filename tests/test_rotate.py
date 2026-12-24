@@ -1,4 +1,4 @@
-"""Stage 3 checks: Orientation composition and the info-bar fields."""
+"""Orientation composition and the info-bar fields."""
 
 from __future__ import annotations
 
@@ -89,25 +89,24 @@ def test_rotate_readonly_dir_fails(tmp_path):
 
 
 def test_wb_slot_resolution():
-    empty = ({}, {})
-    assert exifinfo.wb_slot(*empty) == exifinfo.MISSING
+    assert exifinfo.wb_slot({}) == exifinfo.MISSING
     # new EXIF: 0=Auto shows the mode string with no K, 1=Manual has no map K
-    assert exifinfo.wb_slot(*({}, {41987: 0})) == "Auto"
-    assert exifinfo.wb_slot(*({}, {41987: 1})) == "Manual"
-    assert exifinfo.wb_slot(*({}, {41987: 7})) == exifinfo.MISSING
+    assert exifinfo.wb_slot({41987: 0}) == "Auto"
+    assert exifinfo.wb_slot({41987: 1}) == "Manual"
+    assert exifinfo.wb_slot({41987: 7}) == exifinfo.MISSING
     # classic enum maps onto the nominal table
-    assert exifinfo.wb_slot(*({}, {4198: 9})) == "Cloudy 6000 K"
-    assert exifinfo.wb_slot(*({}, {4198: 10})) == "Shade 8000 K"
-    assert exifinfo.wb_slot(*({}, {4198: 4})) == "Flash 5400 K"
+    assert exifinfo.wb_slot({4198: 9}) == "Cloudy 6000 K"
+    assert exifinfo.wb_slot({4198: 10}) == "Shade 8000 K"
+    assert exifinfo.wb_slot({4198: 4}) == "Flash 5400 K"
     # a ColorTemperature tag wins over everything
-    assert exifinfo.wb_slot(*({}, {41987: 0, 4203: 5570})) == "5570 K"
-    assert exifinfo.wb_slot(*({}, {4198: 9, 4203: 4000})) == "4000 K"
+    assert exifinfo.wb_slot({41987: 0, 4203: 5570}) == "5570 K"
+    assert exifinfo.wb_slot({4198: 9, 4203: 4000}) == "4000 K"
     # regression: PIL returns rationals as IFDRational, which is neither
     # int nor float; the isinstance guard used to skip the tag entirely
     from PIL.TiffImagePlugin import IFDRational
 
-    assert exifinfo.wb_slot(*({}, {41987: 1, 4203: IFDRational(5570, 1)})) == "5570 K"
-    assert exifinfo.wb_slot(*({}, {41987: 1, 4203: IFDRational(0, 1)})) == "Manual"
+    assert exifinfo.wb_slot({41987: 1, 4203: IFDRational(5570, 1)}) == "5570 K"
+    assert exifinfo.wb_slot({41987: 1, 4203: IFDRational(0, 1)}) == "Manual"
 
 
 def test_info_slots_missing_tags(tmp_path):

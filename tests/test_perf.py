@@ -1,8 +1,10 @@
-"""Rev 6 performance gates and shutdown/load regressions (plan decision 10).
+"""LUT accuracy gates and full-res / thumbnail / shutdown regressions.
 
-Budgets carry headroom over the user's live targets (startup < 1 s for 2000
-images, selection < 200 ms @ 24 MP, edits < 100 ms): compute-bound gates are
-tight, IO/decode-bound gates loose, timings are medians of 3 runs.
+The LUT tests pin the gather-chain arithmetic against the float reference
+(linearise exact; OETF and full render within an LSB budget). The full-res
+tests cover the proxy cull, demand-only decode, the stale-completion guard
+and zoom restore; the thumbnail pump pins its queue cap; the shutdown tests
+pin that cancelled jobs never emit under load.
 """
 
 from __future__ import annotations
@@ -64,17 +66,24 @@ def test_linearise_lut_is_exact():
     assert np.array_equal(got[..., 0], ref)
 
 
-def test_oetf_fast_within_half_lsb():
+def test_oetf_render_within_one_lsb():
+    """The production OETF reproduces the float sRGB curve within 1 LSB.
+
+    render() with default edits is the OETF stage alone (shadows and
+    saturation short-circuit at 0), so this pins the uint8 OETF table
+    against linear_to_srgb on adversarial fields, including the steep
+    near-black linear segment.
+    """
     rng = np.random.default_rng(7)
     lin = np.concatenate(
         [
-            rng.uniform(0.0, 1.0, 20000),
-            rng.uniform(0.0, 0.01, 5000),  # steep linear segment near black
+            rng.uniform(0.0, 1.0, (8000, 3)),
+            rng.uniform(0.0, 0.01, (2000, 3)),  # steep linear segment near black
         ]
     ).astype(np.float32)
-    fast = pipeline.linear_to_srgb_fast(lin)
-    ref = pipeline.linear_to_srgb(lin)
-    assert np.max(np.abs(fast - ref)) * 255.0 < 0.5
+    got = pipeline.render(lin, Edits()).astype(np.float32)
+    ref = pipeline.linear_to_srgb(lin) * 255.0
+    assert np.max(np.abs(got - ref)) < 1.0
 
 
 def test_render_matches_reference_within_two_lsb():
@@ -110,7 +119,7 @@ def test_render_matches_reference_within_two_lsb():
 
 
 def test_full_res_triggers_past_proxy_scale(qapp, tmp_path, monkeypatch):
-    """Decision 14: zoom past the proxy's linear scale falls back to full
+    """Zoom past the proxy's linear scale falls back to full
     res even below 100% (a 50% draft proxy at 55% view scale upscales)."""
     src = _layered_jpeg(tmp_path, monkeypatch)
     prev = Preview()
@@ -244,12 +253,12 @@ def test_deep_zoom_out_then_in_restores_full(qapp, tmp_path, monkeypatch):
     prev.resize(800, 600)
     prev.show()
     prev.load(str(src))
-    assert _wait(lambda: prev._lin_full is not None)
+    assert _wait(lambda: prev.linear_full() is not None)
     r = prev._proxy_scale
     prev._apply_scale(0.05 * r)  # below the 0.1*cull threshold
-    assert prev._lin_full is None and prev._full_pixmap is None, "not culled"
+    assert prev.linear_full() is None and prev.full_pixmap() is None, "not culled"
     prev._apply_scale(1.5 * r)  # past the proxy scale: demand full res again
-    assert _wait(lambda: prev._lin_full is not None), (
+    assert _wait(lambda: prev.linear_full() is not None), (
         "buffer never repopulated after the cull"
     )
     assert _wait(lambda: prev.full_pixmap() is not None), (

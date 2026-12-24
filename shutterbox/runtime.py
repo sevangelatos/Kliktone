@@ -53,11 +53,42 @@ def prepare() -> None:
     """
     if shutil.which("exiftool") is not None:
         return
+    # The Windows distribution ships exiftool.exe; anywhere else a vendored
+    # copy is the portable perl script (or a native exiftool binary).
+    name = "exiftool.exe" if sys.platform == "win32" else "exiftool"
     for root in _app_roots():
         cand = root / _VENDOR_DIR
-        if (cand / "exiftool.exe").is_file():
+        if (cand / name).is_file():
             os.environ["PATH"] = f"{cand}{os.pathsep}{os.environ.get('PATH', '')}"
             return
+
+
+def install_hint() -> str:
+    """A concrete exiftool install hint for the current system."""
+    if sys.platform == "win32":
+        return (
+            "Download the Windows package from exiftool.org and extract it "
+            "into third_party\\exiftool beside the app, or add exiftool to PATH."
+        )
+    if sys.platform == "darwin":
+        return (
+            "Install exiftool with a package manager, "
+            "e.g. 'brew install exiftool'."
+        )
+    pkg_managers = (
+        ("apt-get", "sudo apt install libimage-exiftool-perl"),
+        ("dnf", "sudo dnf install perl-Image-ExifTool"),
+        ("yum", "sudo yum install perl-Image-ExifTool"),
+        ("pacman", "sudo pacman -S perl-image-exiftool"),
+        ("zypper", "sudo zypper install perl-Image-ExifTool"),
+    )
+    for pm, cmd in pkg_managers:
+        if shutil.which(pm) is not None:
+            return f"Install exiftool with your package manager, e.g. '{cmd}'."
+    return (
+        "Install exiftool with your system package manager "
+        "(see exiftool.org/install.html)."
+    )
 
 
 def no_window() -> dict:

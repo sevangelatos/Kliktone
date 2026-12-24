@@ -1,14 +1,13 @@
 """Pure image pipeline: edits model (v2), sRGB linear light, WB model, render.
 
 No Qt imports here. Image buffers are numpy arrays; coefficient maths is
-float64, per-pixel work is float32 (see plan: "sRGB EOTF/OETF vectorised in
-numpy float32").
+float64, per-pixel work is float32.
 
-Edits v2 (plan Rev 5 decision 1): the stored white balance is a per-channel
+Edits v2: the stored white balance is a per-channel
 linear gain vector (luminance 1), the source of truth. K/tint are display
 only: the toolbar readout derives a (K, tint) pair from the stored gains by
-least-squares inversion over the grid (decision 2). Contrast and shadows are
-tone LUTs applied after the OETF, in sRGB space (decisions 4-5).
+least-squares inversion over the grid. Contrast and shadows are
+tone LUTs applied after the OETF, in sRGB space.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 # --------------------------------------------------------------------------
-# Ranges and steps (plan: Rev 5 decisions 3, 4)
+# Ranges and steps
 # --------------------------------------------------------------------------
 EV_MIN, EV_MAX = -5.0, 5.0
 EV_STEP = 1.0 / 3.0
@@ -35,10 +34,10 @@ K_MIN, K_MAX, K_STEP = 1750, 100000, 250
 K_DEFAULT = 5500
 TINT_MIN, TINT_MAX, TINT_STEP = -300, 300, 10
 # Tint acts as a green-channel gain: 1 - TINT_GREEN_SCALE * tint.
-# tint > 0 = magenta (green cut), tint < 0 = green (plan: WB direction).
+# tint > 0 = magenta (green cut), tint < 0 = green.
 TINT_GREEN_SCALE = 0.002
 
-# Tone-curve shape constants (plan: decision 22, named and tunable).
+# Tone-curve shape constants.
 CONTRAST_SLOPE_MAX = 3.0  # slope parameter s on the S-curve, at strength 100
 SHADOWS_MASK_EXP = 2  # darks mask weight = (1 - lum)^p
 SHADOWS_GAIN_MAX = 1.0  # max relative lift at pure darks, at strength 100
@@ -51,9 +50,9 @@ STRENGTH_MIN, STRENGTH_MAX = -100, 100
 
 _SRGB_LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
 
-# Blackbody RGB is clipped to this floor before being used as a divisor
-# (plan: "clip blackbody RGB at >=1e-6 before dividing"); out-of-gamut
-# blackbody colours at the ends of the K range produce zero channels.
+# Blackbody RGB is clipped to this floor before being used as a divisor;
+# out-of-gamut blackbody colours at the ends of the K range produce zero
+# channels.
 _BB_EPS = 1e-6
 
 
@@ -91,8 +90,8 @@ class Edits:
     """The stored edit state. Gains are the source of truth; K/tint are derived.
 
     Instances are always on-grid for K/tint after a slider step (snap-then-
-    step, decision 6) but gains may be off-manifold when set by the picker or
-    auto-WB (decision 6 allows exact off-grid gains).
+    step) but gains may be off-manifold when set by the picker or auto-WB,
+    which store exact off-grid gains.
     """
 
     exposure_ev: float = 0.0
@@ -100,7 +99,7 @@ class Edits:
     contrast: int = 0
     shadows: int = 0
     saturation: int = 0
-    protect_knee: float | None = None  # highlight protection knee (plan D12)
+    protect_knee: float | None = None  # highlight protection knee
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "exposure_ev", _snap_ev(self.exposure_ev))
@@ -135,7 +134,7 @@ class Edits:
             "saturation": self.saturation,
         }
         if self.protect_knee is not None:
-            d["protect_knee"] = self.protect_knee  # omitted when off (plan D12)
+            d["protect_knee"] = self.protect_knee  # omitted when off
         return d
 
     @classmethod
@@ -157,7 +156,7 @@ class Edits:
             ),
         )
 
-    # -- display-only WB pair (decision 2) ---------------------------------
+    # -- display-only WB pair ----------------------------------------------
     @property
     def temperature_k(self) -> int:
         """Nearest manifold K for the stored gains; never stored."""
@@ -175,13 +174,13 @@ class Edits:
         )
 
     def with_temperature_steps(self, n: int) -> "Edits":
-        """Snap-then-step (decision 6): snap gains to the grid, then step K."""
+        """Snap-then-step: snap gains to the grid, then step K."""
         k, t = invert_gains(self.wb_gain)
         k = _snap_k(k + n * K_STEP)
         return dataclasses.replace(self, wb_gain=tuple(wb_gains(k, t)))
 
     def with_tint_steps(self, n: int) -> "Edits":
-        """Snap-then-step (decision 6): snap gains to the grid, then step tint."""
+        """Snap-then-step: snap gains to the grid, then step tint."""
         k, t = invert_gains(self.wb_gain)
         t = _snap_tint(t + n * TINT_STEP)
         return dataclasses.replace(self, wb_gain=tuple(wb_gains(k, t)))
@@ -206,11 +205,11 @@ class Edits:
 
 
 DEFAULT_EDITS = Edits()
-PROTECT_KNEE = 0.9  # plan A1: the highlight knee in linear light
+PROTECT_KNEE = 0.9  # the highlight knee in linear light
 
 
 def protect_curve(lin: np.ndarray, g: np.ndarray, knee: float) -> np.ndarray:
-    """Highlight-only exposure reshape with pinned endpoints (plan D11/A1).
+    """Highlight-only exposure reshape with pinned endpoints.
 
     ``lin`` is (h, w, 3) linear light, ``g`` the per-channel gain. Below the
     knee the multiply is unchanged; above it a +gain compresses the slope
@@ -271,7 +270,7 @@ def linear_to_srgb(c) -> np.ndarray:
     return out.astype(np.float32)
 
 
-# Rev 6 decision 3: the transfer functions become tables. linearise input is
+# The transfer functions are tables: linearise input is
 # uint8 by construction, so its pow collapses into a 256-entry gather; the
 # OETF quantises the linear value to 16 bits and lerps between adjacent
 # table nodes (node values are the exact power-law output, interpolation
@@ -279,16 +278,6 @@ def linear_to_srgb(c) -> np.ndarray:
 _LINEARISE_LUT = srgb_to_linear(np.arange(256, dtype=np.float32) / 255.0)
 _OETF_TABLE = linear_to_srgb(np.arange(65536, dtype=np.float32) / 65535.0)
 _OETF_U8 = np.clip(np.round(_OETF_TABLE * 255.0), 0, 255).astype(np.uint8)
-
-
-def linear_to_srgb_fast(linear) -> np.ndarray:
-    """linear_to_srgb via the uint16 table + lerp (float32 in and out)."""
-    q = np.clip(np.asarray(linear, dtype=np.float32) * 65535.0, 0.0, 65535.0)
-    i0 = q.astype(np.uint32)  # q >= 0, so truncation is floor
-    f = q - i0.astype(np.float32)
-    a = _OETF_TABLE[i0]
-    b = _OETF_TABLE[np.minimum(i0 + 1, 65535)]
-    return a + (b - a) * f
 
 
 def load_jpeg(path: str | Path) -> np.ndarray:
@@ -401,7 +390,7 @@ def render_linear(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------
-# Tone LUTs (decisions 4-5): applied after the OETF, in sRGB space
+# Tone LUTs: applied after the OETF, in sRGB space
 # --------------------------------------------------------------------------
 @functools.lru_cache(maxsize=256)
 def contrast_lut(strength: int) -> np.ndarray:
@@ -503,11 +492,11 @@ def _saturate_u8(x_u8: np.ndarray, strength: int) -> np.ndarray:
 
 
 def render(linear_rgb: np.ndarray, edits: Edits) -> np.ndarray:
-    """Full edit pipeline (decision 5): linearise (caller) -> WB gains +
+    """Full edit pipeline: linearise (caller) -> WB gains +
     exposure (linear) -> OETF -> contrast LUT -> shadows LUT -> saturation ->
     uint8.
 
-    Rev 6 decision 3: every stage is a table gather (uint16-indexed OETF +
+    Every stage is a table gather (uint16-indexed OETF +
     contrast composition, uint16-indexed shadows gain); measured ~70 ms at
     1600 px on the 16 MP probe, down from 165 ms. Every edit stage short-
     circuits at identity (gains identity and EV 0, contrast folded into the
@@ -542,13 +531,13 @@ def linearise(uint8_rgb: np.ndarray) -> np.ndarray:
 
 
 # --------------------------------------------------------------------------
-# Gains <-> manifold (decisions 2, 6)
+# Gains <-> manifold
 # --------------------------------------------------------------------------
 def gains_from_mean(mean) -> np.ndarray | None:
     """Exact per-channel inverse of a patch mean, luminance-normalised.
 
-    Used by the picker and auto-WB to store off-grid gains exactly
-    (decision 6). The input is never modified.
+    Used by the picker and auto-WB to store off-grid gains exactly.
+    The input is never modified.
     """
     m = np.asarray(mean, dtype=np.float64)
     if m.shape != (3,) or not np.all(np.isfinite(m)) or np.any(m <= 0.0):
@@ -594,7 +583,7 @@ def invert_gains(gain) -> tuple[int, int]:
     """Nearest manifold (K, tint) for a gain vector, in log-gain space.
 
     Display only: the input is never modified and off-manifold gains keep
-    their stored value (decision 2). Returns the grid point minimising the
+    their stored value. Returns the grid point minimising the
     squared log-gain error over the (K, tint) grid.
     """
     g = np.asarray(gain, dtype=np.float64)

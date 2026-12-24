@@ -4,7 +4,7 @@ dynamic = ["version"]
 description = "Quick non-destructive photo editor for JPEG"
 requires-python = ">=3.12"
 dependencies = [
-    "pyside6-essentials>=6.5",
+    "pyside6-essentials>=6.8",
     "pillow>=13",
     "pillow-heif>=1.9",
     "numpy>=2",

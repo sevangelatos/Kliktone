@@ -1,4 +1,4 @@
-"""EXIF info-bar fields, read in process with PIL (plan decisions 9, 19).
+"""EXIF info-bar fields, read in process with PIL.
 
 One permanent status-bar widget shows ``Model · WB · time · f/ · ISO · mm · KB``
 with missing tags rendered as ``–`` in fixed slots. The WB slot resolves in
@@ -21,7 +21,7 @@ from PIL import Image
 
 MISSING = "–"
 
-# Nikon D5600 reference manual, Color Temperature section (plan decision 9).
+# Nikon D5600 reference manual, Color Temperature section.
 NOMINAL_K = {
     "sodium": 2700,
     "incandescent": 3000,
@@ -75,7 +75,7 @@ def _num(value) -> str:
         return MISSING
 
 
-def wb_slot(exif, ifd) -> str:
+def wb_slot(ifd) -> str:
     """The WB slot text for one image's EXIF dicts."""
     ct = ifd.get(COLOR_TEMPERATURE)
     # PIL hands rationals back as IFDRational, neither int nor float
@@ -108,7 +108,7 @@ def info_slots(path: str | Path) -> list[str]:
         exif = im.getexif()
         ifd = exif.get_ifd(0x8769)
         model = str(exif.get(MODEL_TAG)) if exif.get(MODEL_TAG) else MISSING
-        wb = wb_slot(exif, ifd)
+        wb = wb_slot(ifd)
         dt = str(ifd.get(DATE_TIME_ORIGINAL)) if ifd.get(DATE_TIME_ORIGINAL) else MISSING
         fnum = ifd.get(F_NUMBER)
         f_slot = f"f/{_num(fnum)}" if fnum else MISSING
