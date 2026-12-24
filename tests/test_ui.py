@@ -779,6 +779,17 @@ def test_histogram_overlay_is_fixed_during_scroll(qapp, tmp_path):
     assert not prev._hist_overlay.isVisible(), "disabling must hide the overlay"
 
 
+def test_clear_hides_histogram_overlay(qapp, tmp_path):
+    """clear() must not leave a stale histogram over the emptied preview."""
+    prev, _src = _loaded_preview(qapp, tmp_path, 500, 400)
+    prev.set_histogram(True)
+    QApplication.processEvents()
+    assert prev._hist_overlay.isVisible(), "precondition: overlay shown"
+    prev.clear()
+    QApplication.processEvents()
+    assert not prev._hist_overlay.isVisible(), "clear must hide the stale histogram"
+
+
 def test_sidecar_favorite_round_trip(tmp_path):
     from shutterbox.sidecar import load as load_edits_only
     from shutterbox.sidecar import load_full, save as save_sc

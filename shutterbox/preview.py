@@ -746,6 +746,9 @@ class Preview(QGraphicsView):
         self._item_full.hide()
         self._scene.setSceneRect(0, 0, 1, 1)
         self._path = None
+        # drop the histogram so no stale overlay lingers over the empty view
+        self._hist_frame = None
+        self._update_hist()
 
     def scale_factor(self) -> float:
         return self._scale
