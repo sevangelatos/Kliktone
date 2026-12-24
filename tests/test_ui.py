@@ -471,6 +471,30 @@ def _window3(qapp, tmp_path):
     return win
 
 
+def _delete_until_landed(win, src: Path, attempts: int = 8) -> None:
+    """Trigger delete, retrying while the trash move is blocked.
+
+    Windows refuses to move a file another process holds open - an
+    antivirus or indexer scan handle on a file the suite just wrote, for
+    instance (the WinError 32 family the thumb-settle waits address). The
+    app then reports "delete failed" and keeps the current image, which is
+    correct behavior but not what the delete tests pin; retry until the
+    move lands so their assertions test the app, not the environment's
+    file locks. Gating on the source file - not on ``_path`` - matters: a
+    landed move settles the successor asynchronously at worst, while a
+    blocked one must be retried against the same, still-selected source.
+    """
+    for _ in range(attempts):
+        win._act_delete.trigger()
+        if not src.exists():
+            return
+        time.sleep(0.25)
+    raise AssertionError(
+        f"delete never landed: {src.name} still exists after {attempts} "
+        "attempts (transient OS lock?)"
+    )
+
+
 def test_every_action_has_menu_entry_and_shortcut(qapp):
     win = MainWindow()
     menus = _menu_actions(win)
@@ -968,7 +992,7 @@ def test_delete_selects_successor_without_wrap(qapp, tmp_path):
     # open handle holds (the WinError 32 family behind test_refresh's race)
     win._list.wait_for_thumbs(30000)
     QApplication.processEvents()
-    win._act_delete.trigger()
+    _delete_until_landed(win, tmp_path / "a.jpg")
     # poll the whole post-condition: path and label can settle via queued
     # emissions (thumb/key jobs), so assert only once both agree
     assert _wait(
@@ -981,7 +1005,7 @@ def test_delete_selects_successor_without_wrap(qapp, tmp_path):
     assert _wait(lambda: win._path.endswith("c.jpg"))
     win._list.wait_for_thumbs(30000)
     QApplication.processEvents()
-    win._act_delete.trigger()
+    _delete_until_landed(win, tmp_path / "c.jpg")
     assert _wait(
         lambda: win._path is not None
         and win._path.endswith("b.jpg")
@@ -1007,7 +1031,7 @@ def test_delete_opens_successor_once(qapp, tmp_path):
         real_open(path)
 
     win.open_image = spy
-    win._act_delete.trigger()
+    _delete_until_landed(win, tmp_path / "a.jpg")
     assert _wait(lambda: win._path is not None and win._path.endswith("b.jpg"))
     QApplication.processEvents()
     assert len(calls) == 1 and calls[0].endswith("b.jpg")
