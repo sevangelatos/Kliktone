@@ -2,6 +2,7 @@ name: Windows release build
 
 # Builds the Shutterbox Windows executable (PyInstaller, onedir) and attaches
 # the zip to the GitHub release for the tag being released.
+# The test suite runs first and gates the build: a red suite ships nothing.
 #
 # Triggers:
 #   - publishing a GitHub release (the normal path)
@@ -83,6 +84,14 @@ jobs:
               throw "Staged ExifTool reports '$ver', expected $($env:EXIFTOOL_VERSION)"
           }
           Write-Host "Staged ExifTool $ver"
+
+      - name: Run tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          uv sync --group dev
+          if ($LASTEXITCODE -ne 0) { throw "uv sync failed (exit $LASTEXITCODE)" }
+          uv run pytest
+          if ($LASTEXITCODE -ne 0) { throw "pytest failed (exit $LASTEXITCODE)" }
 
       - name: Build executable (PyInstaller)
         run: |
