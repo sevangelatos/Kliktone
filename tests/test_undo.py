@@ -1,4 +1,4 @@
-"""Stage 1 checks for undo.py."""
+"""Checks for undo.py."""
 
 from __future__ import annotations
 

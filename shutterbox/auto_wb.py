@@ -1,4 +1,4 @@
-"""Auto white balance (plan Rev 6: algorithm section, decision 22 + 11).
+"""Auto white balance.
 
 Input: the full uint8 sRGB frame. Steps:
 1. Area-average downsample to ``DOWNSAMPLE_CAP`` (long edge) with PIL BOX,
@@ -11,16 +11,15 @@ Input: the full uint8 sRGB frame. Steps:
 3. Score survivors by channel spread (max-min)/mean of the linear channels
    and keep the *most neutral* ``NEUTRAL_FRACTION``: white-balancing assumes
    neutral pixels should be neutral, so the least-coloured survivors are the
-   trustworthy reference. (Rev 5 kept the most-coloured tail instead; against
-   the hand-edited sidecar ground truth that scored ΔE 41.5 mean on corrected
-   scenes and invented casts on identity ones.)
+   trustworthy reference. (An earlier variant kept the most-coloured tail
+   instead; against the hand-edited sidecar ground truth it scored ΔE 41.5
+   mean on corrected scenes and invented casts on identity ones.)
 4. Gains = per-channel inverse of the kept subset mean, luminance-normalised.
 
 If fewer than one pixel survives: return ``(None, 0)``; the caller reports
 ``auto WB: no usable pixels`` and writes nothing.
 
-Constants are named module constants, tuned by ``tools/wb_tune.py`` (Rev 6
-stage 3).
+Constants are named module constants, tuned by ``tools/wb_tune.py``.
 """
 
 from __future__ import annotations

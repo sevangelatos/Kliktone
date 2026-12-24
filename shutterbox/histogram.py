@@ -1,4 +1,4 @@
-"""Per-channel RGB histogram counts for the preview overlay (plan D9)."""
+"""Per-channel RGB histogram counts for the preview overlay."""
 
 from __future__ import annotations
 

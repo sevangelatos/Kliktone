@@ -3,10 +3,10 @@
 The list is non-recursive, case-insensitive on ``.jpg``/``.jpeg``, skips
 hidden files, and sorts naturally (DSC_9779 < DSC_9780 < DSC_10000).
 
-Thumbnails are viewport-driven (Rev 6 decision 4): a dedicated 4-thread pool
+Thumbnails are viewport-driven: a dedicated 4-thread pool
 decodes only the rows visible plus a margin, capped at THUMB_PUMP_CAP jobs in
 flight, refilled debounced on scroll/resize and topped up on a timer. The
-capture-time order (decision 24) is fetched on a worker; the list shows
+capture-time order is fetched on a worker; the list shows
 filename order first and reshuffles once the keys land, preserving the
 current image and selection by path. Items whose sidecar differs from default
 edits get a small corner dot, and every loaded thumbnail carries a star
@@ -58,7 +58,7 @@ from .sorting import natural_key
 
 THUMB_PX = 128
 _LRU_CAP = 96
-_THUMB_THREADS = 4  # Rev 6 decision 4: background thumbnail pool size
+_THUMB_THREADS = 4  # background thumbnail pool size
 _THUMB_PUMP_CAP = 24  # in-flight + queued jobs the viewport pump keeps
 _MARGIN_SCREENS = 2  # rows of margin beyond the visible span
 REFILL_DEBOUNCE_MS = 150
@@ -74,11 +74,11 @@ SORT_BY_FILENAME_KEY = "ui/sort_by_filename"
 
 
 def _draw_star_badge(painter: QPainter, width: int, height: int, favorite: bool) -> None:
-    """Star badge in the top-right of a thumbnail (plan D15).
+    """Star badge in the top-right of a thumbnail.
 
     Filled gold with a dark hairline when favorite; a translucent white
     outline when not. The box is fixed-pixel so the hit region stays the
-    same size at any thumbnail size (assumption A4).
+    same size at any thumbnail size.
     """
     cx = width - _BADGE_INSET - _BADGE_PX / 2
     cy = _BADGE_INSET + _BADGE_PX / 2
@@ -197,7 +197,7 @@ class _ThumbJob(QRunnable):
 
 
 class _KeyJob(QRunnable):
-    """Batched exiftool capture-time fetch off the UI thread (Rev 6)."""
+    """Batched exiftool capture-time fetch off the UI thread."""
 
     def __init__(self, paths: list[Path], gen: int, signals: _Signals) -> None:
         super().__init__()
@@ -279,7 +279,7 @@ class ImageList(QListWidget):
             and not p.name.startswith(".")
         ]
         # filename order first: the capture-time keys are a worker round
-        # trip (Rev 6 decision 1), never a blocker for the window
+        # trip, never a blocker for the window
         paths.sort(key=lambda p: natural_key(p.name))
         for p in paths:
             item = QListWidgetItem(p.name)
@@ -363,7 +363,7 @@ class ImageList(QListWidget):
         for p in current:
             self._by_path[p].setSelected(True)
 
-    # -- thumbnail pump (Rev 6 decision 4) ------------------------------------
+    # -- thumbnail pump -------------------------------------------------------
     def wait_for_thumbs(self, ms: int = 10000) -> bool:
         """Block until the thumbnail pool is idle (tests, shutdown gates)."""
         return self._pool.waitForDone(ms)
@@ -499,7 +499,6 @@ class ImageList(QListWidget):
         qimg = self._cache.get(path_str)
         if qimg is None:
             # LRU-evicted: re-queue so the marker is composed on arrival
-            # (Rev 6: previously nothing ever re-queued evicted thumbs)
             self._queue_thumb(path_str)
             return
         self._paint_item(item, qimg)
@@ -543,7 +542,7 @@ class ImageList(QListWidget):
         return rect
 
     def _badge_hit(self, pos) -> str | None:
-        """Path of the item whose star badge contains ``pos``, or None (plan D2/D4)."""
+        """Path of the item whose star badge contains ``pos``, or None."""
         point = QPoint(int(pos.x()), int(pos.y()))
         item = self.itemAt(point)
         if item is None:
@@ -563,7 +562,7 @@ class ImageList(QListWidget):
 
     # -- queries ----------------------------------------------------------------
     def all_paths(self) -> list[str]:
-        """Visible rows in list order; favorites when the filter is on (D6)."""
+        """Visible rows in list order; favorites when the filter is on."""
         return self.visible_paths()
 
     def visible_paths(self) -> list[str]:
@@ -579,7 +578,7 @@ class ImageList(QListWidget):
         return self._filter_on
 
     def set_favorite_filter(self, on: bool) -> None:
-        """Hide every non-favorite row (plan D5); hidden rows collapse."""
+        """Hide every non-favorite row; hidden rows collapse."""
         on = bool(on)
         self._filter_on = on
         for path_str, item in self._by_path.items():
@@ -628,7 +627,7 @@ class ImageList(QListWidget):
 
     # -- shutdown -----------------------------------------------------------------
     def shutdown(self) -> None:
-        """Cancel in-flight jobs so nothing emits into a dying app (Rev 6)."""
+        """Cancel in-flight jobs so nothing emits into a dying app."""
         self._signals.cancelled = True
         self._refill_timer.stop()
         self._topup_timer.stop()

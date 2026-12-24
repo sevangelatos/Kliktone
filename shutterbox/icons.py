@@ -4,7 +4,7 @@ The vendored glyphs draw with ``currentColor``, which Qt's SVG icon engine
 does not resolve from the widget palette. ``PaletteSvgIconEngine`` (ported
 from the mask_editor project in the same workspace) substitutes the colour
 with the palette's ButtonText, honouring the Disabled colour group, so the
-glyphs follow the system palette in dark mode (plan decision 18). Call
+glyphs follow the system palette in dark mode. Call
 ``refresh()`` on PaletteChange/StyleChange and re-set the icons on widgets;
 cached QIcons keep the palette they were built with.
 """

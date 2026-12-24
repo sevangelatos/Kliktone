@@ -1,4 +1,4 @@
-"""Stage 1 checks for auto_wb.py (plan: Rev 5 algorithm section, Stage 1 Checks)."""
+"""Checks for auto_wb.py."""
 
 from __future__ import annotations
 

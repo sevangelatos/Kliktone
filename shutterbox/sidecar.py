@@ -1,9 +1,9 @@
 """Sidecar JSON storage: ``<stem>.json`` next to each JPEG.
 
-Schema v2 (plan Rev 5 decision 1): ``{"version": 2, "exposure_ev": float,
+Schema v2: ``{"version": 2, "exposure_ev": float,
 "wb_gain": [r, g, b], "contrast": int, "shadows": int,
 "saturation": int}`` — flat, gains are the source of truth. An optional
-``favorite`` bool (plan D1) sits outside the edits and is omitted when
+``favorite`` bool sits outside the edits and is omitted when
 false. Writes are
 atomic (tmp + ``os.replace``) and every write is v2; older v2 files missing
 ``saturation`` load it as 0.
@@ -44,9 +44,9 @@ def _quarantine(p: Path) -> None:
 def load_full(jpeg_path: str | Path) -> tuple[Edits, bool, str | None]:
     """Return ``(edits, favorite, warning)``. Missing file -> defaults.
 
-    A v1 file is ignored silently (plan: Rev 5 decision 1) and left on disk
-    untouched; it is replaced by v2 on the first save. ``favorite`` is the
-    plan D1 payload bool outside ``Edits``; absent means False.
+    A v1 file is ignored silently and left on disk untouched; it is replaced
+    by v2 on the first save. ``favorite`` is a payload bool outside
+    ``Edits``; absent means False.
     """
     p = sidecar_path(jpeg_path)
     if not p.exists():
@@ -62,7 +62,7 @@ def load_full(jpeg_path: str | Path) -> tuple[Edits, bool, str | None]:
 
     version = raw.get("version")
     if version == 1:
-        # Ignored, not migrated, not deleted (decision 1).
+        # Ignored, not migrated, not deleted.
         return DEFAULT_EDITS, False, None
     if version != SIDECAR_VERSION:
         if isinstance(version, int) and version > SIDECAR_VERSION:

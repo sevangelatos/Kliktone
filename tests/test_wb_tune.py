@@ -1,4 +1,4 @@
-"""Harness invariants for tools/wb_tune.py (Rev 6 decision 11)."""
+"""Harness invariants for tools/wb_tune.py."""
 
 from __future__ import annotations
 

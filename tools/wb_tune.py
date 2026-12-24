@@ -1,4 +1,4 @@
-"""Auto white balance tuning harness (Rev 6 decision 11).
+"""Auto white balance tuning harness.
 
 Reads every ``*.json`` sidecar in a library directory, runs the current
 ``auto_wb`` on each source image and compares against the user's hand-edited
@@ -13,7 +13,7 @@ gains (the ground truth). Samples split by the sidecar:
 Prints one row per sample plus a per-class summary, and writes before/after
 strips (source | auto | sidecar) for one representative good and bad sample
 per class into ``.screenshots/``. Tuning rounds change ``auto_wb`` and re-run
-this harness; each round commits with its results row appended to the plan.
+this harness; each round commits together with its results row.
 """
 
 from __future__ import annotations

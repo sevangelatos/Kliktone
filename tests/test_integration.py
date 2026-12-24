@@ -1,4 +1,4 @@
-"""Stage 3 integration tests: picker, copy/paste, delete (offscreen Qt)."""
+"""Integration tests: picker, copy/paste, delete (offscreen Qt)."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def _locus_patch_srgb(t_k: float, level: float = 0.45) -> tuple:
 
     render applies gains g(k) = bb(K_DEFAULT)/bb(k) (renormalised), so a
     patch whose cast is bb(k)/bb(K_DEFAULT) neutralises exactly at grid
-    point k with tint 0. ``t_k`` must be on the 250 K slider grid (Rev 5).
+    point k with tint 0. ``t_k`` must be on the 250 K slider grid.
     """
     base = blackbody_rgb(K_DEFAULT) / blackbody_rgb(t_k)
     base = 1.0 / base
@@ -131,7 +131,7 @@ def test_picker_neutralizes_patch_in_one_undo_step(qapp, tmp_path):
     assert edits.tint == 0
     assert edits.exposure_ev == 0.0  # exposure untouched
 
-    # rendered patch interior is neutral (plan gate: ~2/255)
+    # rendered patch interior is neutral (within ~2/255)
     arr = render(linearise(load_jpeg(d / "warm.jpg")), edits)
     inner = arr[90:110, 140:160].reshape(-1, 3).mean(axis=0)
     assert max(inner) - min(inner) <= 2.0
@@ -173,7 +173,7 @@ def test_picker_real_photo_reduces_cast(qapp):
     edits, _ = load_sidecar(d / "real.jpg")
     assert edits != Edits()
     after = dev(linearise(render(lin0, edits)))
-    # solver gate from the plan: >=80% deviation reduction for mild casts;
+    # solver gate: >=80% deviation reduction for mild casts;
     # an arbitrary photo patch needs at least a clear improvement
     assert after <= before * 0.5
     win._act_undo.trigger()
@@ -564,7 +564,7 @@ def test_export_into_scan_dir_refreshes_list(qapp):
     assert edits == Edits()
 
 
-# -- stage 4: batch edits and export selected --------------------------------------
+# -- batch edits and export selected -----------------------------------------------
 def _opts(dst) -> dict:
     return {
         "dst_dir": str(dst),
@@ -791,7 +791,7 @@ def test_export_live_three_files_metadata_and_orientation_baked(qapp, tmp_path):
                 assert sim.getexif().get(274) == 8
 
 
-# -- stage 5: auto white balance and hold-to-compare -------------------------------
+# -- auto white balance and hold-to-compare ----------------------------------------
 def _img_bytes(img) -> bytes:
     return np.frombuffer(
         img.constBits(), dtype=np.uint8, count=img.sizeInBytes()

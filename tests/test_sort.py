@@ -1,4 +1,4 @@
-"""Stage 1 checks for sorting.py."""
+"""Checks for sorting.py."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Stage 3 exporter tests (exiftool present on this machine)."""
+"""Exporter tests (exiftool present on this machine)."""
 
 from __future__ import annotations
 
@@ -142,7 +142,7 @@ def test_heic_export(tmp_path):
     assert _orientation(out) == 1
     cap = exporter.capture_time(src)
     assert abs(out.stat().st_mtime - cap) <= 2.0
-    # Probe 2: exiftool carries MakerNotes from the source when present;
+    # exiftool carries MakerNotes from the source when present;
     # a synthetic source has none, so we only assert the tag pipeline works.
     assert _exif(out, "DateTimeOriginal") == ["2021:06:07 08:09:10"]
 

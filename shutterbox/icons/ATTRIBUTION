@@ -18,7 +18,7 @@ shutterbox hand-drawn glyphs
 -----------------------------
 
 fit-to-screen.svg,aspect-ratio.svg, contrast-plus.svg, contrast-minus.svg, shadows-plus.svg and
-shadows-minus.svg are original work for this project (Rev 6): a circle split
+shadows-minus.svg are original work for this project: a circle split
 vertically (white / black halves) or horizontally (gray / dark-gray halves),
 with the perimeter and the +/- subscript in currentColor so they follow the
 system palette. No third-party license is involved.

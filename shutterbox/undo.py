@@ -2,8 +2,8 @@
 
 Session-only (never persisted). The stack is *seeded* per image with the
 sidecar state at open time as a floor: undo can never restore edits from an
-earlier session beyond what the sidecar already stored (plan: Rev 2
-finding 10). Cap 200 with drop-oldest. UI-thread-only; not synchronised.
+earlier session beyond what the sidecar already stored. Cap 200 with
+drop-oldest. UI-thread-only; not synchronised.
 """
 
 from __future__ import annotations

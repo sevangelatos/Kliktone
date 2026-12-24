@@ -1,4 +1,4 @@
-"""Rotate by composing the EXIF Orientation tag (plan decision 7).
+"""Rotate by composing the EXIF Orientation tag.
 
 Pixels are untouched: a rotation only rewrites the tag, and every decode
 path (pipeline.load_jpeg, thumbnails, export) bakes orientation at read

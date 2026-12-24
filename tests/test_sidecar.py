@@ -1,4 +1,4 @@
-"""Stage 1 checks for sidecar.py (plan: Rev 5 decision 1, Stage 1 Checks)."""
+"""Checks for sidecar.py."""
 
 from __future__ import annotations
 
