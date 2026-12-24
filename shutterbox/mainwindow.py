@@ -875,7 +875,13 @@ class MainWindow(QMainWindow):
         n = self._list.count()
         if n == 0:
             return
-        row = self._list.currentRow()
+        # Anchor to the displayed image, not currentRow(): after a Ctrl+click
+        # multi-select they diverge -- the viewer shows the first-selected row
+        # (_selection_changed opens paths[0]) while currentRow() is the
+        # last-clicked one -- so Right/Left must step from what is on screen.
+        row = self._list.row_of(self._path)
+        if row is None:
+            row = self._list.currentRow()
         if row < 0:
             row = 0
         new_row = (row + delta) % n

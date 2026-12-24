@@ -982,6 +982,22 @@ def test_navigation_wraps_both_ways_and_single_selects(qapp, tmp_path):
     assert win._path.endswith("c.jpg")  # wraps at the start
 
 
+def test_nav_anchors_to_displayed_image_not_current_row(qapp, tmp_path):
+    # Reproduce the Ctrl+click multi-select mismatch: the viewer keeps the
+    # first-selected image (a) on screen, but the list's current row is the
+    # last-clicked one (c). Right/Left must navigate from what is on screen,
+    # not from currentRow() -- otherwise the first arrow jumps somewhere
+    # unexpected.
+    win = _window3(qapp, tmp_path)  # displayed a, currentRow 0, selection {a}
+    win._list.item(2).setSelected(True)           # Ctrl+click c: selection {a, c}
+    win._list.setCurrentItem(win._list.item(2))   # c becomes the current row
+    QApplication.processEvents()
+    assert win._path.endswith("a.jpg"), "displayed stays the first-selected a"
+    assert win._list.currentRow() == 2, "current row is the last-clicked c"
+    win._nav(1)  # next after the displayed a, not a wrap from currentRow 2
+    assert win._path.endswith("b.jpg")
+
+
 def test_delete_selects_successor_without_wrap(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     trash = tmp_path / "trash"
