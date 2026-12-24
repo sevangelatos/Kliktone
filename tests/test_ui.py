@@ -983,6 +983,35 @@ def test_delete_opens_successor_once(qapp, tmp_path):
     assert len(calls) == 1 and calls[0].endswith("b.jpg")
 
 
+def test_open_empty_directory_clears_state(qapp, tmp_path):
+    # opening an empty folder must drop the previous image's preview, edits
+    # and enabled state; otherwise edit actions keep acting on a file the
+    # empty folder no longer contains
+    filled = tmp_path / "filled"
+    filled.mkdir()
+    _gradient_jpeg(filled / "a.jpg")
+    (tmp_path / "empty").mkdir()
+    win = MainWindow()
+    win.show()
+    win.open_directory(filled)
+    assert _wait(lambda: win._path is not None)
+    win._list.wait_for_thumbs(30000)
+    QApplication.processEvents()
+    assert _wait(lambda: not win._preview.display_pixmap().isNull()), \
+        "preview pixmap never rendered"
+    before = (filled / "a.jpg").read_bytes()
+
+    win.open_directory(tmp_path / "empty")
+
+    assert win._path is None
+    assert win._preview.display_pixmap().isNull()
+    assert not win._act_reset.isEnabled()
+    assert not win._act_export.isEnabled()
+    # rotate is a no-op without a current image: the old file is untouched
+    win._act_rot_right.trigger()
+    assert (filled / "a.jpg").read_bytes() == before
+
+
 def test_open_image_pushes_edits_no_bleed(qapp, tmp_path):
     win = _window3(qapp, tmp_path)
     win._act_ev_plus.trigger()

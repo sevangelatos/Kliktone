@@ -751,8 +751,11 @@ class MainWindow(QMainWindow):
         QSettings().setValue(LAST_DIR_KEY, str(directory))
         if n == 0:
             self.statusBar().showMessage(f"no JPEGs found in {directory}", 8000)
-        else:
-            self.statusBar().showMessage(f"{n} JPEGs in {directory}", 8000)
+            # nothing to select: drop the previous image's preview, edits and
+            # enabled state - they would otherwise dangle over an empty folder
+            self._clear_current()
+            return 0
+        self.statusBar().showMessage(f"{n} JPEGs in {directory}", 8000)
         # Decision 24: a refresh keeps the current image when it survives;
         # otherwise the row nearest the old position is selected.
         row = self._list.row_of(old_path)
