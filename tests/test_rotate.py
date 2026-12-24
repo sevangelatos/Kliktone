@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from shutterbox import exifinfo, rotate
-from shutterbox.pipeline import load_jpeg
+from kliktone import exifinfo, rotate
+from kliktone.pipeline import load_jpeg
 
 REAL_PHOTO = Path("/home/spiros/tmp/Catalonia/DSC_9779.JPG")
 

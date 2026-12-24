@@ -1,5 +1,5 @@
 @echo off
-rem Portable windowed launcher for Shutterbox.
+rem Portable windowed launcher for Kliktone.
 rem Self-locates via %~dp0, so the project folder can be moved or renamed
 rem and double-clicking this file keeps working. The app itself runs under
 rem pythonw.exe (no console window); this launcher console closes at once.
@@ -10,16 +10,16 @@ rem only the first argument is used, matching the app.
 cd /d "%~dp0"
 set "PYW=%~dp0.venv\Scripts\pythonw.exe"
 if not exist "%PYW%" (
-    echo Shutterbox: first run - building the Python environment with uv...
+    echo Kliktone: first run - building the Python environment with uv...
     uv sync
 )
 if not exist "%PYW%" (
-    echo Shutterbox: could not create .venv - is uv installed and on PATH?
+    echo Kliktone: could not create .venv - is uv installed and on PATH?
     pause
     exit /b 1
 )
 if "%~1"=="" (
-    start "" "%PYW%" -m shutterbox
+    start "" "%PYW%" -m kliktone
 ) else (
-    start "" "%PYW%" -m shutterbox "%~1"
+    start "" "%PYW%" -m kliktone "%~1"
 )

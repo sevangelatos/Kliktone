@@ -7,7 +7,7 @@ distribution is self-contained (exiftool.exe + exiftool_files/ next to
 it), so putting that directory on PATH is enough.
 
 Frozen builds ship the distribution inside the app folder (see
-Shutterbox.spec); development checkouts fall back to the repo's
+Kliktone.spec); development checkouts fall back to the repo's
 third_party/exiftool when exiftool is not already installed on PATH.
 
 The helpers below harden the exiftool subprocess calls themselves for
@@ -41,7 +41,7 @@ def _app_roots() -> list[Path]:
         if meipass:
             roots.append(Path(meipass))
     else:
-        # Development checkout: runtime.py sits in <repo>/shutterbox/.
+        # Development checkout: runtime.py sits in <repo>/kliktone/.
         roots.append(Path(__file__).resolve().parents[1])
     return roots
 

@@ -7,7 +7,7 @@ import numpy as np
 import piexif
 from PIL import Image, ImageOps
 
-from shutterbox.imagelist import THUMB_PX, embedded_thumbnail
+from kliktone.imagelist import THUMB_PX, embedded_thumbnail
 
 
 def _write_jpeg(path, full_size, full_color, thumb=None, orient=None):
@@ -69,7 +69,7 @@ def test_embedded_thumbnail_too_small_is_rejected(tmp_path):
 
 
 def test_embedded_thumbnail_parse_error_falls_back(tmp_path, monkeypatch):
-    import shutterbox.imagelist as il
+    import kliktone.imagelist as il
 
     path = _write_jpeg(
         tmp_path / "d.jpg", (600, 400), (200, 0, 0), thumb=_thumb_blob((0, 180, 0))
@@ -103,7 +103,7 @@ def test_embedded_thumbnail_orientation_matches_pillow(tmp_path):
 
 
 def test_list_prefers_embedded_thumbnail(qapp, tmp_path):
-    from shutterbox.mainwindow import MainWindow
+    from kliktone.mainwindow import MainWindow
 
     _write_jpeg(
         tmp_path / "a.jpg", (600, 400), (200, 0, 0), thumb=_thumb_blob((0, 180, 0))

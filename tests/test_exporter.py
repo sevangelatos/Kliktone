@@ -12,8 +12,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from shutterbox import exporter, meta, sidecar
-from shutterbox.pipeline import Edits
+from kliktone import exporter, meta, sidecar
+from kliktone.pipeline import Edits
 
 pytestmark = pytest.mark.skipif(
     not exporter.exiftool_available(), reason="exiftool not installed"
@@ -181,7 +181,7 @@ def test_corrupt_source(tmp_path):
 
 def test_edits_are_applied(tmp_path):
     src = _src_jpeg(tmp_path / "e.jpg", 200, 100)
-    from shutterbox.sidecar import save as save_sidecar
+    from kliktone.sidecar import save as save_sidecar
 
     save_sidecar(src, Edits(exposure_ev=1.0))
     out = exporter.export(src, tmp_path / "out")

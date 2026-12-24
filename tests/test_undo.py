@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from shutterbox.pipeline import Edits
-from shutterbox.undo import CAP, UndoStack
+from kliktone.pipeline import Edits
+from kliktone.undo import CAP, UndoStack
 
 A = Edits()
 B = Edits(exposure_ev=1 / 3)

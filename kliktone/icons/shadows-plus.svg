@@ -1,7 +1,7 @@
 <!--
-shutterbox hand-drawn glyph: shadows, negative.
+kliktone hand-drawn glyph: shadows, positive.
 Same circle as the contrast glyph rotated 90 degrees (horizontal split,
-gray / dark-gray halves), perimeter in currentColor; minus subscript.
+gray / dark-gray halves), perimeter in currentColor; plus subscript.
 -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
@@ -17,5 +17,5 @@ gray / dark-gray halves), perimeter in currentColor; minus subscript.
   <path d="M3 11 A8 8 0 0 1 19 11 Z" fill="#a0a0a0" stroke="none" />
   <path d="M3 11 A8 8 0 0 0 19 11 Z" fill="#505050" stroke="none" />
   <circle cx="11" cy="11" r="8" />
-  <path d="M17.5 20h5" />
+  <path d="M17.5 20h5 M20 17.5v5" />
 </svg>

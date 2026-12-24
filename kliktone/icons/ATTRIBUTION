@@ -12,9 +12,9 @@ droplet-minus, arrow-back-up, arrow-forward-up, color-picker,
 copy, clipboard, trash, folder-open, layout-sidebar, zoom-in,
 zoom-out, rotate, rotate-clockwise, file-download.
 
-Used by shutterbox/icons.py; see ATTRIBUTION line in README.md.
+Used by kliktone/icons.py; see ATTRIBUTION line in README.md.
 
-shutterbox hand-drawn glyphs
+kliktone hand-drawn glyphs
 -----------------------------
 
 fit-to-screen.svg,aspect-ratio.svg, contrast-plus.svg, contrast-minus.svg, shadows-plus.svg and

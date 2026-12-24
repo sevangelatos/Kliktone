@@ -1,5 +1,5 @@
 [project]
-name = "shutterbox"
+name = "kliktone"
 dynamic = ["version"]
 description = "Quick non-destructive photo editor for JPEG"
 requires-python = ">=3.12"
@@ -20,7 +20,7 @@ dev = [
 ]
 
 [project.scripts]
-shutterbox = "shutterbox.__main__:main"
+kliktone = "kliktone.__main__:main"
 
 [tool.pytest.ini_options]
 # Marking pyproject.toml as the pytest config file pins rootdir to the
@@ -38,9 +38,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
-# Single source of truth: shutterbox/__init__.py's __version__ feeds the
+# Single source of truth: kliktone/__init__.py's __version__ feeds the
 # package metadata, so packaging can never drift from the runtime attribute.
-path = "shutterbox/__init__.py"
+path = "kliktone/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["shutterbox"]
+packages = ["kliktone"]

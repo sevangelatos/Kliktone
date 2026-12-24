@@ -1,4 +1,4 @@
-"""Shared fixtures for the Shutterbox test suite."""
+"""Shared fixtures for the Kliktone test suite."""
 
 import os
 import sys
@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # pytest loads first. It probes the platform temp at startup and, when that
 # is unwritable (sandboxed shells, missing TEMP/TMP), pins TEMP/TMP/TMPDIR
 # to a scratch directory outside the repo, so tempfile.mkdtemp() scratch
-# (tmp*/, shutterbox-grad-*/, shutterbox-win-*/) and pytest's own
+# (tmp*/, kliktone-grad-*/, kliktone-win-*/) and pytest's own
 # pytest-of-<user>/ base never land in the repo root. Do not duplicate that
 # logic here; see conftest.py at the repository root.
 
@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # stands in for a system install on machines without one. Make it visible
 # on PATH before collection so the skipif marks in test_exporter,
 # test_rotate and test_meta evaluate against a real exiftool.
-from shutterbox import runtime
+from kliktone import runtime
 
 runtime.prepare()
 
@@ -36,8 +36,8 @@ runtime.prepare()
 @pytest.fixture(scope="module")
 def qapp(tmp_path_factory):
     app = QApplication.instance() or QApplication([])
-    app.setOrganizationName("ShutterboxTests")
-    app.setApplicationName("shutterbox-tests")
+    app.setOrganizationName("KliktoneTests")
+    app.setApplicationName("kliktone-tests")
     # Force the ini format and sandbox it to one temp dir. The native format
     # is the registry on Windows and ~/.config on Linux; neither is writable
     # in every environment (and both leak state between runs), while ini is

@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 
-from shutterbox.auto_wb import auto_wb
-from shutterbox.pipeline import Edits, load_jpeg
-from shutterbox.sidecar import save as save_sidecar
+from kliktone.auto_wb import auto_wb
+from kliktone.pipeline import Edits, load_jpeg
+from kliktone.sidecar import save as save_sidecar
 from tools.wb_tune import (
     IDENTITY_TOL,
     classify,

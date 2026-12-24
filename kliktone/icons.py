@@ -23,7 +23,7 @@ def _resolve_icon_dir() -> Path:
     """Directory holding the vendored SVG glyphs.
 
     In a development checkout the glyphs sit beside this module. PyInstaller
-    packs the ``shutterbox`` package into its archive, so in a frozen build the
+    packs the ``kliktone`` package into its archive, so in a frozen build the
     data may live under ``sys._MEIPASS`` instead of beside ``__file__``.
     """
     beside = Path(__file__).resolve().parent / "icons"
@@ -31,7 +31,7 @@ def _resolve_icon_dir() -> Path:
         return beside
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        bundled = Path(meipass) / "shutterbox" / "icons"
+        bundled = Path(meipass) / "kliktone" / "icons"
         if bundled.is_dir():
             return bundled
     return beside

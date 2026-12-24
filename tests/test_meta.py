@@ -6,7 +6,7 @@ import piexif
 import pytest
 from PIL import Image
 
-from shutterbox import exporter, meta, rotate
+from kliktone import exporter, meta, rotate
 
 WANT_2020 = datetime.strptime("2020:01:02 03:04:05", "%Y:%m:%d %H:%M:%S").timestamp()
 WANT_2021 = datetime.strptime("2021:06:07 08:09:10", "%Y:%m:%d %H:%M:%S").timestamp()

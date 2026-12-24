@@ -13,11 +13,11 @@ from PIL import Image
 from PySide6.QtWidgets import QApplication, QDialog
 from PySide6.QtCore import QSettings, Qt
 
-from shutterbox import exifinfo
-from shutterbox import exporter
-from shutterbox.exportdialog import ExportDialog, _load_per_dir
-from shutterbox.mainwindow import MainWindow
-from shutterbox.pipeline import (
+from kliktone import exifinfo
+from kliktone import exporter
+from kliktone.exportdialog import ExportDialog, _load_per_dir
+from kliktone.mainwindow import MainWindow
+from kliktone.pipeline import (
     DEFAULT_EDITS,
     Edits,
     K_DEFAULT,
@@ -28,8 +28,8 @@ from shutterbox.pipeline import (
     load_jpeg,
     render,
 )
-from shutterbox.sidecar import load as load_sidecar
-from shutterbox.sidecar import save as save_sidecar
+from kliktone.sidecar import load as load_sidecar
+from kliktone.sidecar import save as save_sidecar
 
 REAL_PHOTO = Path("/home/spiros/tmp/Catalonia/DSC_9779.JPG")
 
@@ -51,8 +51,8 @@ def _locus_patch_srgb(t_k: float, level: float = 0.45) -> tuple:
 @pytest.fixture(scope="module")
 def qapp(tmp_path_factory):
     app = QApplication.instance() or QApplication([])
-    app.setOrganizationName("ShutterboxTests")
-    app.setApplicationName("shutterbox-tests")
+    app.setOrganizationName("KliktoneTests")
+    app.setApplicationName("kliktone-tests")
     # Force the ini backend: the native registry backend is read-only in some
     # CI/sandbox environments, which silently dropped writes (QSettings.status
     # AccessError) and broke every persistence assertion that spans dialogs.
@@ -87,7 +87,7 @@ def _window_with(qapp, files: dict[str, tuple[int, int, tuple | None]]) -> tuple
     import tempfile
 
     if _WIN_DIR is None:
-        _WIN_DIR = Path(tempfile.mkdtemp(prefix="shutterbox-win-"))
+        _WIN_DIR = Path(tempfile.mkdtemp(prefix="kliktone-win-"))
     d = Path(tempfile.mkdtemp())
     for name, (w, h, patch) in files.items():
         key = (w, h, patch)
@@ -348,7 +348,7 @@ def test_export_while_picker_armed(qapp, monkeypatch):
     win._toggle_picker()
     assert win._preview.picker_active()
     monkeypatch.setattr(
-        "shutterbox.mainwindow.ExportDialog.exec", lambda self: QDialog.Accepted
+        "kliktone.mainwindow.ExportDialog.exec", lambda self: QDialog.Accepted
     )
     dst = Path(tempfile.mkdtemp())
     monkeypatch.setattr(
@@ -446,7 +446,7 @@ def test_export_job_forwards_overwrite_flag(tmp_path, monkeypatch):
     # thread pool actually scheduling.
     from unittest import mock
 
-    from shutterbox.mainwindow import _ExportFileJob
+    from kliktone.mainwindow import _ExportFileJob
 
     dst = tmp_path / "out"
     seen: list = []

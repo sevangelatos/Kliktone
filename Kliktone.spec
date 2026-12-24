@@ -1,13 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller recipe for the Shutterbox Windows executable.
+"""PyInstaller recipe for the Kliktone Windows executable.
 
 Build from the repo root (needs uv and third_party/exiftool):
 
-    uv run pyinstaller --noconfirm Shutterbox.spec
+    uv run pyinstaller --noconfirm Kliktone.spec
 
-Output is dist/Shutterbox/Shutterbox.exe (onedir). The vendored ExifTool
+Output is dist/Kliktone/Kliktone.exe (onedir). The vendored ExifTool
 distribution is bundled into _internal/third_party/exiftool via `datas`;
-shutterbox/runtime.py puts that directory on PATH at startup, so the built
+kliktone/runtime.py puts that directory on PATH at startup, so the built
 app finds exiftool without anything being installed on the target machine.
 """
 
@@ -24,8 +24,8 @@ a = Analysis(
     datas=[
         ("third_party/exiftool", "third_party/exiftool"),
         # Vendored Tabler glyphs are package data, not modules; bundle them so
-        # the frozen build can load icons through shutterbox.icons.
-        ("shutterbox/icons", "shutterbox/icons"),
+        # the frozen build can load icons through kliktone.icons.
+        ("kliktone/icons", "kliktone/icons"),
     ] + _heif_datas,
     hiddenimports=_heif_hiddenimports,
     hookspath=[],
@@ -41,7 +41,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="Shutterbox",
+    name="Kliktone",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -60,5 +60,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="Shutterbox",
+    name="Kliktone",
 )

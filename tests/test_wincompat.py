@@ -23,7 +23,7 @@ import piexif
 import pytest
 from PIL import Image
 
-from shutterbox import exporter, meta, rotate, runtime
+from kliktone import exporter, meta, rotate, runtime
 
 IS_WIN = sys.platform == "win32"
 HAS_EXIFTOOL = shutil.which("exiftool") is not None

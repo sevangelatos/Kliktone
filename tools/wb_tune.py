@@ -28,15 +28,15 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from shutterbox.auto_wb import auto_wb  # noqa: E402
-from shutterbox.pipeline import (  # noqa: E402
+from kliktone.auto_wb import auto_wb  # noqa: E402
+from kliktone.pipeline import (  # noqa: E402
     Edits,
     invert_gains,
     linearise,
     load_jpeg,
     render,
 )
-from shutterbox.sidecar import load as load_sidecar  # noqa: E402
+from kliktone.sidecar import load as load_sidecar  # noqa: E402
 
 IDENTITY_TOL = 0.02  # max |gain - 1| below this counts as an identity sidecar
 DE_MATCH_GATE = 3.0  # CIE76 ΔE under this counts as "auto matched the truth"

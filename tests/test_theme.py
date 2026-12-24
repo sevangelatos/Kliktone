@@ -1,7 +1,7 @@
 """Theme tests (offscreen Qt).
 
 Covers the persisted View > Theme preference (check state, QSettings
-round-trip, fallbacks), :func:`shutterbox.theme.apply_theme` mapping themes
+round-trip, fallbacks), :func:`kliktone.theme.apply_theme` mapping themes
 onto ``QStyleHints.setColorScheme``/``unsetColorScheme``, and the preview
 backdrop. The real scheme setters are not asserted against because the
 offscreen platform ignores them (colorScheme stays Unknown); a duck-typed
@@ -14,8 +14,8 @@ import pytest
 from PySide6.QtCore import Qt, QSettings
 from PySide6.QtGui import QColor, QPalette
 
-from shutterbox.preview import LIGHT_BG, Preview
-from shutterbox.theme import THEME_KEY, apply_theme, load_theme, save_theme
+from kliktone.preview import LIGHT_BG, Preview
+from kliktone.theme import THEME_KEY, apply_theme, load_theme, save_theme
 
 
 class _FakeHints:
@@ -112,7 +112,7 @@ def _theme_submenu(win):
 
 
 def test_theme_menu_structure(qapp):
-    from shutterbox.mainwindow import MainWindow
+    from kliktone.mainwindow import MainWindow
 
     _reset_theme_setting()
     win = MainWindow()
@@ -129,7 +129,7 @@ def test_theme_menu_structure(qapp):
 
 
 def test_theme_menu_switch_persists(qapp):
-    from shutterbox.mainwindow import MainWindow
+    from kliktone.mainwindow import MainWindow
 
     _reset_theme_setting()
     win = MainWindow()
@@ -155,7 +155,7 @@ def test_theme_menu_switch_persists(qapp):
 
 
 def test_theme_preference_survives_restart(qapp):
-    from shutterbox.mainwindow import MainWindow
+    from kliktone.mainwindow import MainWindow
 
     _reset_theme_setting()
     win = MainWindow()

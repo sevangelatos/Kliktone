@@ -8,8 +8,8 @@ import pytest
 from PIL import Image
 from PySide6.QtCore import Qt
 
-from shutterbox import filemgr
-from shutterbox.mainwindow import MainWindow
+from kliktone import filemgr
+from kliktone.mainwindow import MainWindow
 
 ALL = {
     "nautilus",
@@ -187,8 +187,8 @@ class _Recorder:
 
 @pytest.fixture
 def win(qapp, tmp_path):
-    from shutterbox.pipeline import Edits
-    from shutterbox.sidecar import save as save_sidecar
+    from kliktone.pipeline import Edits
+    from kliktone.sidecar import save as save_sidecar
 
     arr = np.full((48, 64, 3), 128, np.uint8)
     for i in range(3):

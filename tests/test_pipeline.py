@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from shutterbox.pipeline import (
+from kliktone.pipeline import (
     CONTRAST_SLOPE_MAX,
     DEFAULT_EDITS,
     EV_MAX,
@@ -264,7 +264,7 @@ def test_invert_grid_structure_and_argmin():
     g = tuple(wb_gains(20000, -30))
     # the raw vectorised nearest-neighbour pass, checked against invert_gains
     log_g = np.log(np.asarray(g, dtype=np.float64))
-    from shutterbox.pipeline import _grid_log_gains
+    from kliktone.pipeline import _grid_log_gains
 
     log_gains, ks, ts = _grid_log_gains()
     n_k = len(range(K_MIN, K_MAX + 1, K_STEP))
@@ -316,7 +316,7 @@ def _linear_ramp(w: int = 64, h: int = 32) -> np.ndarray:
 def test_identity_render_matches_oetf_reference():
     # every edit stage short-circuits at identity, so an all-default render
     # must be bit-identical to the bare linear->sRGB conversion
-    import shutterbox.pipeline as pipeline
+    import kliktone.pipeline as pipeline
 
     lin = _linear_ramp()
     code = np.clip(lin * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
@@ -324,7 +324,7 @@ def test_identity_render_matches_oetf_reference():
 
 
 def test_identity_edits_skip_optional_stages(monkeypatch):
-    import shutterbox.pipeline as pipeline
+    import kliktone.pipeline as pipeline
 
     calls = {"sat": 0, "shadows": 0}
     real_sat = pipeline._saturate_u8
@@ -374,7 +374,7 @@ def test_saturation_steps_snap_and_clamp():
 
 
 def test_saturation_grayscale_double_and_monotonic():
-    import shutterbox.pipeline as pipeline
+    import kliktone.pipeline as pipeline
 
     x = np.array([[[200, 100, 50]]], dtype=np.uint8)
     gray = pipeline._saturate_u8(x, -100)

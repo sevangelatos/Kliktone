@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from shutterbox.sorting import natural_key
+from kliktone.sorting import natural_key
 
 
 def test_natural_order():

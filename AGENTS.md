@@ -3,7 +3,7 @@
   and the suite deletes its own temp dirs at session end.
 - Create temporary files only via `tempfile` or `tmp_path`. Never hand-make
   scratch directories in the tree.
-- `.shutterbox-tmp` and `.Shutterbox` beside the repo are working fallbacks
+- `.kliktone-tmp` and `.Kliktone` beside the repo are working fallbacks
   (scratch and app settings), not leftover clutter — leave them alone.
 - Commit a test only when it pins durable behavior: a public/API contract, a
   bug regression, or an invariant. Do not commit tests that are flaky

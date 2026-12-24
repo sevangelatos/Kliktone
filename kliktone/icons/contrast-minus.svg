@@ -1,7 +1,7 @@
 <!--
-shutterbox hand-drawn glyph: contrast, positive.
+kliktone hand-drawn glyph: contrast, negative.
 Circle split vertically (left white / right black), perimeter in currentColor
-so it follows the theme; plus subscript bottom-right.
+so it follows the theme; minus subscript bottom-right.
 -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
@@ -17,5 +17,5 @@ so it follows the theme; plus subscript bottom-right.
   <path d="M11 3 A8 8 0 0 0 11 19 Z" fill="#ffffff" stroke="none" />
   <path d="M11 3 A8 8 0 0 1 11 19 Z" fill="#000000" stroke="none" />
   <circle cx="11" cy="11" r="8" />
-  <path d="M17.5 20h5 M20 17.5v5" />
+  <path d="M17.5 20h5" />
 </svg>

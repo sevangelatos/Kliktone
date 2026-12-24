@@ -1,4 +1,4 @@
-# Cross-platform line-ending policy for Shutterbox.
+# Cross-platform line-ending policy for Kliktone.
 #
 # Goal: identical checkout on Linux and Windows, no CRLF churn.
 #   * text=auto  -> Git stores text files with LF in the repository.

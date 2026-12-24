@@ -11,7 +11,7 @@ Why this exists
 temp directory is usable: missing TMP/TEMP/TMPDIR variables, or a temp
 directory the process may not write to (both observed in sandboxed agent
 shells). Without intervention every ``tempfile.mkdtemp()`` in the suite then
-drops ``tmp*/``, ``shutterbox-grad-*/`` and ``shutterbox-win-*/`` scratch
+drops ``tmp*/``, ``kliktone-grad-*/`` and ``kliktone-win-*/`` scratch
 directories into the repo root, and pytest's ``pytest-of-<user>/`` base lands
 there too.
 
@@ -22,12 +22,12 @@ tempfile's cached choice) at a dedicated scratch directory, preferring
 locations outside the repo:
 
 1. the platform temp named by TMPDIR/TEMP/TMP -- normal case: nothing changes;
-2. a per-user cache dir (``%LOCALAPPDATA%\\Shutterbox\\test-scratch`` on
-   Windows, ``$XDG_CACHE_HOME/shutterbox`` or ``~/.cache/shutterbox``
+2. a per-user cache dir (``%LOCALAPPDATA%\\Kliktone\\test-scratch`` on
+   Windows, ``$XDG_CACHE_HOME/kliktone`` or ``~/.cache/kliktone``
    elsewhere);
-3. ``.shutterbox-tmp`` next to the repository (e.g. inside a workspace whose
+3. ``.kliktone-tmp`` next to the repository (e.g. inside a workspace whose
    sandbox denies writes to the user cache);
-4. ``.shutterbox-tmp`` inside the repository root (last resort when nothing
+4. ``.kliktone-tmp`` inside the repository root (last resort when nothing
    outside the repo is writable; covered by .gitignore).
 
 Do not "simplify" this by always pinning to one fixed location: on a normal
@@ -53,7 +53,7 @@ def _writable(directory: str) -> bool:
     """True if a file can be created and removed in ``directory``."""
     try:
         # Unique per process: xdist workers probe concurrently.
-        probe = os.path.join(directory, f".shutterbox-temp-probe-{os.getpid()}")
+        probe = os.path.join(directory, f".kliktone-temp-probe-{os.getpid()}")
         with open(probe, "w"):
             pass
         os.remove(probe)
@@ -68,15 +68,15 @@ def _scratch_candidates() -> list[Path]:
     if sys.platform == "win32":
         local = os.environ.get("LOCALAPPDATA")
         if local:
-            candidates.append(Path(local) / "Shutterbox" / "test-scratch")
+            candidates.append(Path(local) / "Kliktone" / "test-scratch")
     else:
         cache = os.environ.get("XDG_CACHE_HOME")
         if not cache and os.environ.get("HOME"):
             cache = str(Path(os.environ["HOME"]) / ".cache")
         if cache:
-            candidates.append(Path(cache) / "shutterbox")
-    candidates.append(REPO_ROOT.parent / ".shutterbox-tmp")
-    candidates.append(REPO_ROOT / ".shutterbox-tmp")
+            candidates.append(Path(cache) / "kliktone")
+    candidates.append(REPO_ROOT.parent / ".kliktone-tmp")
+    candidates.append(REPO_ROOT / ".kliktone-tmp")
     return candidates
 
 
@@ -104,8 +104,8 @@ _pin_scratch_dir()
 
 # --- test scratch cleanup -------------------------------------------------
 # Nothing in the suite removes the directories it creates with
-# tempfile.mkdtemp(), so every run leaves tmp*/, shutterbox-grad-*/ and
-# shutterbox-win-*/ dirs behind in the scratch location. Wrap mkdtemp to
+# tempfile.mkdtemp(), so every run leaves tmp*/, kliktone-grad-*/ and
+# kliktone-win-*/ dirs behind in the scratch location. Wrap mkdtemp to
 # remember what was created and remove all of it when the session ends.
 # The wrapper is installed here, before any test module is imported, and
 # every test module uses the ``import tempfile`` attribute style, so all

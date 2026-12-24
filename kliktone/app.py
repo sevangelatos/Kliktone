@@ -1,9 +1,9 @@
 """Application assembly: QApplication, settings, first directory, event loop.
 
-Entry point: ``uv run shutterbox [DIR]`` or ``python -m shutterbox [DIR]``.
+Entry point: ``uv run kliktone [DIR]`` or ``python -m kliktone [DIR]``.
 When DIR is given it is opened; otherwise the last directory remembered in
 QSettings is restored (if it still exists). The color scheme is a persisted
-preference set from View > Theme (:mod:`shutterbox.theme`).
+preference set from View > Theme (:mod:`kliktone.theme`).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from . import exporter, runtime
 from .mainwindow import LAST_DIR_KEY, MainWindow
 
-APP_NAME = "Shutterbox"
+APP_NAME = "Kliktone"
 
 
 def _ensure_settings_writable() -> None:
@@ -32,10 +32,10 @@ def _ensure_settings_writable() -> None:
     machines keep the native backend and this returns immediately.
     """
     probe = QSettings()
-    probe.setValue("__shutterbox_writable_probe__", "1")
+    probe.setValue("__kliktone_writable_probe__", "1")
     probe.sync()
     if probe.status() == QSettings.NoError:
-        probe.remove("__shutterbox_writable_probe__")
+        probe.remove("__kliktone_writable_probe__")
         probe.sync()
         return
     candidates = []

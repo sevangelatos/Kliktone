@@ -12,7 +12,7 @@ import subprocess
 import pytest
 from PySide6.QtCore import QSettings
 
-from shutterbox.external_editor import (
+from kliktone.external_editor import (
     EDITOR_KEY,
     ExternalEditorError,
     clear_editor,

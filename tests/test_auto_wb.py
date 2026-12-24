@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from shutterbox.auto_wb import DOWNSAMPLE_CAP, auto_wb
-from shutterbox.pipeline import deviation_from_neutral, linearise
+from kliktone.auto_wb import DOWNSAMPLE_CAP, auto_wb
+from kliktone.pipeline import deviation_from_neutral, linearise
 
 LUMA = np.array([0.2126, 0.7152, 0.0722])
 

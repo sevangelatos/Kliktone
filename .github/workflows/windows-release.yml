@@ -1,6 +1,6 @@
 name: Windows release build
 
-# Builds the Shutterbox Windows executable (PyInstaller, onedir) and attaches
+# Builds the Kliktone Windows executable (PyInstaller, onedir) and attaches
 # the zip to the GitHub release for the tag being released.
 # The test suite runs first and gates the build: a red suite ships nothing.
 #
@@ -104,24 +104,24 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
           if ([string]::IsNullOrWhiteSpace($tag)) { throw 'RELEASE_TAG is empty' }
-          if (-not (Test-Path 'dist/Shutterbox/Shutterbox.exe')) {
-              throw 'dist/Shutterbox/Shutterbox.exe not found - did the build step run?'
+          if (-not (Test-Path 'dist/Kliktone/Kliktone.exe')) {
+              throw 'dist/Kliktone/Kliktone.exe not found - did the build step run?'
           }
           $safeTag = $tag -replace '[^A-Za-z0-9._-]', '-'
-          $zipName = "Shutterbox-$safeTag-windows-x64.zip"
+          $zipName = "Kliktone-$safeTag-windows-x64.zip"
           $readme = @(
-              "Shutterbox $tag - Windows 64-bit build"
+              "Kliktone $tag - Windows 64-bit build"
               ''
               '1. Extract this archive anywhere.'
-              '2. Open the extracted Shutterbox folder.'
-              '3. Run Shutterbox.exe.'
+              '2. Open the extracted Kliktone folder.'
+              '3. Run Kliktone.exe.'
               ''
               'Nothing else needs to be installed: the Python/Qt runtime and ExifTool'
               'are bundled. The build is not code-signed, so Windows SmartScreen may'
               'warn on first run (choose "More info" then "Run anyway").'
           )
-          Set-Content -Path 'dist/Shutterbox/README.txt' -Value $readme
-          Compress-Archive -Path 'dist/Shutterbox' -DestinationPath $zipName
+          Set-Content -Path 'dist/Kliktone/README.txt' -Value $readme
+          Compress-Archive -Path 'dist/Kliktone' -DestinationPath $zipName
           Add-Content -Path $env:GITHUB_ENV -Value "ZIP_NAME=$zipName"
           $item = Get-Item $zipName
           Write-Host ('Packaged {0} ({1:N1} MB)' -f $item.Name, ($item.Length / 1MB))
@@ -137,7 +137,7 @@ jobs:
           if (-not (Test-Path $zip)) { throw "Asset $zip not found" }
           if ($env:EVENT_NAME -ne 'release') {
               # Tag push or manual dispatch: make sure a release exists for the tag.
-              gh release create $tag --title "Shutterbox $tag" --generate-notes
+              gh release create $tag --title "Kliktone $tag" --generate-notes
               if ($LASTEXITCODE -ne 0) {
                   Write-Host "gh release create failed (exit $LASTEXITCODE); checking for an existing release..."
                   gh release view $tag

@@ -2,7 +2,7 @@
 
 import pytest
 
-from shutterbox import trash
+from kliktone import trash
 
 
 @pytest.fixture

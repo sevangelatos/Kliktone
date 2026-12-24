@@ -17,10 +17,10 @@ import pytest
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from shutterbox import pipeline
-from shutterbox.imagelist import _THUMB_PUMP_CAP, ImageList
-from shutterbox.pipeline import Edits
-from shutterbox.preview import Preview
+from kliktone import pipeline
+from kliktone.imagelist import _THUMB_PUMP_CAP, ImageList
+from kliktone.pipeline import Edits
+from kliktone.preview import Preview
 
 
 
@@ -37,7 +37,7 @@ def _wait(cond, timeout_s: float = 20.0) -> bool:
 def _layered_jpeg(tmp_path, monkeypatch, w=640, h=480) -> Path:
     """Synthetic source with two tiers: PROXY_MAX shrinks so even a small
     image proxies down and 1:1 demands the full res."""
-    monkeypatch.setattr("shutterbox.preview.PROXY_MAX", 300)
+    monkeypatch.setattr("kliktone.preview.PROXY_MAX", 300)
     p = tmp_path / "layered.jpg"
     x = np.linspace(0, 255, w, dtype=np.uint8)
     row = np.tile(x, (h, 1))
@@ -217,7 +217,7 @@ def test_stale_full_completion_keeps_inflight(qapp, tmp_path, monkeypatch):
         def start(self, job):
             started.append(job)
 
-    monkeypatch.setattr("shutterbox.preview.QThreadPool", _FakePool)
+    monkeypatch.setattr("kliktone.preview.QThreadPool", _FakePool)
 
     prev._request_full()  # job A for the current snapshot
     assert len(started) == 1
@@ -326,7 +326,7 @@ def test_cancelled_jobs_never_emit(qapp, tmp_path):
 
 
 def test_window_close_with_flood_is_quiet(qapp, tmp_path):
-    from shutterbox.mainwindow import MainWindow
+    from kliktone.mainwindow import MainWindow
 
     _small_jpegs(tmp_path, 120)
     win = MainWindow()

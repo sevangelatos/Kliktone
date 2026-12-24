@@ -143,7 +143,7 @@ class _ExportFileJob(QRunnable):
 class MainWindow(QMainWindow):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Shutterbox")
+        self.setWindowTitle("Kliktone")
         self.resize(1200, 800)
 
         # Color-scheme preference (View > Theme), default: follow the OS.
@@ -1112,10 +1112,10 @@ class MainWindow(QMainWindow):
 
     def _about_box(self) -> QMessageBox:
         msg = QMessageBox(self)
-        msg.setWindowTitle("About Shutterbox")
+        msg.setWindowTitle("About Kliktone")
         msg.setIconPixmap(icon("camera-vintage").pixmap(64, 64))
         msg.setText(
-            "Shutterbox — cull and edit JPEG libraries.\n"
+            "Kliktone — cull and edit JPEG libraries.\n"
             "Edits are stored as v2 sidecars next to each JPEG."
         )
         msg.setStandardButtons(QMessageBox.StandardButton.Close)

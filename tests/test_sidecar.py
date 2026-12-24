@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from shutterbox.pipeline import DEFAULT_EDITS, Edits, wb_gains
-from shutterbox.sidecar import SIDECAR_VERSION, load, save, sidecar_path
+from kliktone.pipeline import DEFAULT_EDITS, Edits, wb_gains
+from kliktone.sidecar import SIDECAR_VERSION, load, save, sidecar_path
 
 V1_PAYLOAD = {
     "version": 1,

@@ -2,7 +2,7 @@
 #
 #   pwsh -File tools/build_exe.ps1
 #
-# Produces dist\Shutterbox\Shutterbox.exe with the vendored ExifTool
+# Produces dist\Kliktone\Kliktone.exe with the vendored ExifTool
 # distribution bundled into _internal\third_party\exiftool. Needs uv on
 # PATH and third_party\exiftool present (gitignored; see README).
 
@@ -15,7 +15,7 @@ if (-not (Test-Path 'third_party\exiftool\exiftool.exe')) {
 }
 
 uv sync --group dev
-uv run pyinstaller --noconfirm Shutterbox.spec
+uv run pyinstaller --noconfirm Kliktone.spec
 
 Write-Host ''
-Write-Host "Built dist\Shutterbox\Shutterbox.exe"
+Write-Host "Built dist\Kliktone\Kliktone.exe"

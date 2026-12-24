@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from shutterbox import trash
+from kliktone import trash
 
 
 pytestmark = pytest.mark.skipif(
@@ -72,7 +72,7 @@ def test_recycle_bin_round_trip(src):
     # writability to tell them apart; the probe file is removed again.
     writable = False
     for sid_dir in _sid_dirs(bin_root):
-        probe = sid_dir / "shutterbox-writable-probe.tmp"
+        probe = sid_dir / "kliktone-writable-probe.tmp"
         try:
             probe.write_bytes(b"")
             writable = True

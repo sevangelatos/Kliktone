@@ -67,7 +67,7 @@ def apply_theme(app, theme: str) -> None:
         return
     if not hasattr(hints, "setColorScheme"):
         print(
-            f"shutterbox: theme '{theme}' ignored: needs Qt 6.8+ "
+            f"kliktone: theme '{theme}' ignored: needs Qt 6.8+ "
             f"(running Qt {qVersion()})",
             file=sys.stderr,
         )

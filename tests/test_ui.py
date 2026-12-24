@@ -21,11 +21,11 @@ from PySide6.QtCore import QPoint, QPointF, Qt, QRect, QSettings, QSize, QEvent
 from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette, QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
-from shutterbox import external_editor
-from shutterbox.icons import available_icons, icon, refresh as icons_refresh
-from shutterbox.imagelist import SORT_BY_FILENAME_KEY, _STAR_FILLED, sort_by_filename_enabled, ImageList
-from shutterbox.mainwindow import MainWindow
-from shutterbox.pipeline import (
+from kliktone import external_editor
+from kliktone.icons import available_icons, icon, refresh as icons_refresh
+from kliktone.imagelist import SORT_BY_FILENAME_KEY, _STAR_FILLED, sort_by_filename_enabled, ImageList
+from kliktone.mainwindow import MainWindow
+from kliktone.pipeline import (
     CONTRAST_STEP,
     DEFAULT_EDITS,
     Edits,
@@ -37,10 +37,10 @@ from shutterbox.pipeline import (
     render,
     render_linear,
 )
-from shutterbox.preview import ZOOM_MAX, ZOOM_MIN, Preview
-from shutterbox.sidecar import load as load_sidecar
-from shutterbox.sidecar import sidecar_path
-from shutterbox.sidecar import save as save_sidecar
+from kliktone.preview import ZOOM_MAX, ZOOM_MIN, Preview
+from kliktone.sidecar import load as load_sidecar
+from kliktone.sidecar import sidecar_path
+from kliktone.sidecar import save as save_sidecar
 
 
 def _wait(cond, timeout_s: float = 10.0) -> bool:
@@ -64,7 +64,7 @@ def _gradient_jpeg(path, w: int = 200, h: int = 100):
     src = _GRAD_CACHE.get(key)
     if src is None:
         if _GRAD_DIR is None:
-            _GRAD_DIR = Path(tempfile.mkdtemp(prefix="shutterbox-grad-"))
+            _GRAD_DIR = Path(tempfile.mkdtemp(prefix="kliktone-grad-"))
         src = _GRAD_DIR / f"grad_{w}x{h}.jpg"
         x = np.linspace(0, 255, w, dtype=np.uint8)
         row = np.tile(x, (h, 1))
@@ -84,7 +84,7 @@ def test_icons_non_null(qapp):
         assert not ic.isNull(), name
         pm = ic.pixmap(24, 24)
         assert not pm.isNull() and pm.width() == 24
-    p = Path(__file__).resolve().parents[1] / "shutterbox" / "icons" / "ATTRIBUTION"
+    p = Path(__file__).resolve().parents[1] / "kliktone" / "icons" / "ATTRIBUTION"
     text = p.read_text()
     assert "Tabler" in text and "MIT" in text and "tabler.io/icons" in text
     assert "mask_editor" in text
@@ -728,7 +728,7 @@ def test_cancel_with_empty_queue_finishes_and_hides(qapp, tmp_path, monkeypatch)
 
 
 def test_histogram_matches_numpy_reference():
-    from shutterbox import histogram
+    from kliktone import histogram
 
     rng = np.random.default_rng(7)
     frame = rng.integers(0, 256, size=(37, 53, 3), dtype=np.uint8)
@@ -791,8 +791,8 @@ def test_clear_hides_histogram_overlay(qapp, tmp_path):
 
 
 def test_sidecar_favorite_round_trip(tmp_path):
-    from shutterbox.sidecar import load as load_edits_only
-    from shutterbox.sidecar import load_full, save as save_sc
+    from kliktone.sidecar import load as load_edits_only
+    from kliktone.sidecar import load_full, save as save_sc
 
     p = tmp_path / "a.jpg"
     save_sc(p, DEFAULT_EDITS)
@@ -810,7 +810,7 @@ def test_sidecar_favorite_round_trip(tmp_path):
 
 
 def test_favorite_shortcut_writes_sidecar_and_swaps_icon(qapp, tmp_path):
-    from shutterbox import icons as icons_mod
+    from kliktone import icons as icons_mod
 
     win = _window3(qapp, tmp_path)
     path = win._path
@@ -845,7 +845,7 @@ def test_apply_to_selected_keeps_favorites_consistent(qapp, tmp_path):
     # a stack, so an externally changed star was honored for one target and
     # clobbered for another in the same batch. The list's set is the single
     # source: every target keeps the set's value.
-    from shutterbox.sidecar import load_full
+    from kliktone.sidecar import load_full
 
     win = _window3(qapp, tmp_path)
     b, c = tmp_path / "b.jpg", tmp_path / "c.jpg"
@@ -902,7 +902,7 @@ def test_filter_zero_favorites_clears_current(qapp, tmp_path):
 
 
 def test_protect_curve_pins_and_shapes():
-    from shutterbox.pipeline import protect_curve
+    from kliktone.pipeline import protect_curve
 
     xs = np.linspace(0.0, 1.0, 1001).astype(np.float32)
     frame = np.stack([xs] * 3, axis=-1)[None, :, :]
@@ -963,7 +963,7 @@ def test_protect_knee_copied_with_edits(qapp, tmp_path):
 
 
 def test_protection_only_sidecar_marks_edited(qapp, tmp_path):
-    from shutterbox.sidecar import save as save_sc
+    from kliktone.sidecar import save as save_sc
 
     save_sc(tmp_path / "a.jpg", Edits(protect_knee=PROTECT_KNEE))
     win = _window3(qapp, tmp_path)
@@ -1000,8 +1000,8 @@ def test_protected_export_differs_in_highlights(qapp, tmp_path, monkeypatch):
 
 
 def test_export_all_scope_snapshots_at_click(qapp, tmp_path, monkeypatch):
-    from shutterbox import exporter as exporter_mod
-    from shutterbox.exportdialog import ExportDialog
+    from kliktone import exporter as exporter_mod
+    from kliktone.exportdialog import ExportDialog
 
     dst = tmp_path / "dst"
     recorded = []
@@ -1203,7 +1203,7 @@ def test_open_image_pushes_edits_no_bleed(qapp, tmp_path):
     got = win._preview.display_pixmap().toImage().convertToFormat(
         QImage.Format_RGB888
     )
-    from shutterbox.preview import _pixmap_from_uint8
+    from kliktone.preview import _pixmap_from_uint8
 
     exp = _pixmap_from_uint8(expected).toImage().convertToFormat(
         QImage.Format_RGB888
@@ -1261,7 +1261,7 @@ def test_sort_capture_time_default_and_toggle(qapp, tmp_path):
 
 
 def test_sort_batch_matches_per_file_and_falls_back(qapp, tmp_path, monkeypatch):
-    from shutterbox import exporter
+    from kliktone import exporter
 
     _write_capture_jpeg(tmp_path / "a.jpg", "2021:06:01 08:00:00")
     _write_capture_jpeg(tmp_path / "b.jpg", None)
@@ -1403,7 +1403,7 @@ def test_marker_recomposes_after_eviction_on_every_mutation_path(qapp, tmp_path)
         assert win._list.wait_for_thumbs(30000)
         QApplication.processEvents()
         if not _wait(lambda: _has_dot(win, a) is want_dot):
-            from shutterbox.sidecar import load as load_sidecar_dbg
+            from kliktone.sidecar import load as load_sidecar_dbg
 
             assert False, (
                 f"dot {want_dot} never landed after {label}: "
@@ -1454,7 +1454,7 @@ def test_stale_thumb_decode_is_dropped(qapp, tmp_path):
 
 
 def test_rotate_reloads_preview_and_refreshes_thumb(qapp, tmp_path):
-    from shutterbox import rotate as rot_mod
+    from kliktone import rotate as rot_mod
 
     p = _rect_jpeg(tmp_path / "a.jpg", 200, 100)
     win = MainWindow()
@@ -1683,7 +1683,7 @@ def test_reload_on_window_activate(qapp, tmp_path):
     win = _single_image_window(qapp, tmp_path)
     src = Path(win._path)
     assert win._preview.display_pixmap().width() == 200
-    # a committed Shutterbox edit must survive an external rewrite
+    # a committed Kliktone edit must survive an external rewrite
     win._act_ev_plus.trigger()
     ev = win._edits.exposure_ev
     assert ev != 0.0
@@ -1716,7 +1716,7 @@ def test_reload_retries_when_file_changes_during_load(qapp, tmp_path, monkeypatc
     win = _single_image_window(qapp, tmp_path)
     src = Path(win._path)
     Image.new("RGB", (64, 32), (255, 0, 0)).save(src, quality=95)
-    from shutterbox.sidecar import load_full as real_load_full
+    from kliktone.sidecar import load_full as real_load_full
 
     wrote = []
 
@@ -1727,7 +1727,7 @@ def test_reload_retries_when_file_changes_during_load(qapp, tmp_path, monkeypatc
             Image.new("RGB", (32, 16), (0, 255, 0)).save(src, quality=95)
         return result
 
-    monkeypatch.setattr("shutterbox.mainwindow.load_full", load_then_write)
+    monkeypatch.setattr("kliktone.mainwindow.load_full", load_then_write)
     win.changeEvent(QEvent(QEvent.Type.WindowActivate))
     assert win._file_stamp == win._stamp_of(src)
     assert _wait(lambda: win._preview.display_pixmap().width() == 32), \
