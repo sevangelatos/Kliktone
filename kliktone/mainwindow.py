@@ -431,10 +431,6 @@ class MainWindow(QMainWindow):
         self._act_next.setShortcut("Right")
         self._act_next.triggered.connect(lambda: self._nav(1))
 
-        self._act_apply_sel = QAction("Apply edits to selected… (Ctrl+Shift+V)", self)
-        self._act_apply_sel.setShortcut("Ctrl+Shift+V")
-        self._act_apply_sel.triggered.connect(self._apply_to_selected)
-
         self._act_sort = QAction("Sort by filename", self)
         self._act_sort.setCheckable(True)
         self._act_sort.setShortcut("Ctrl+Shift+S")
@@ -501,9 +497,7 @@ class MainWindow(QMainWindow):
         m_edit = menubar.addMenu("&Edit")
         m_edit.addActions([self._act_undo, self._act_redo])
         m_edit.addSeparator()
-        m_edit.addActions(
-            [self._act_reset, self._act_copy, self._act_paste, self._act_apply_sel]
-        )
+        m_edit.addActions([self._act_reset, self._act_copy, self._act_paste])
         m_edit.addSeparator()
         m_edit.addActions([self._act_rot_left, self._act_rot_right])
         m_edit.addSeparator()
@@ -904,9 +898,6 @@ class MainWindow(QMainWindow):
         act_paste = menu.addAction(icon("clipboard"), "Paste edits")
         act_paste.setEnabled(self._copied is not None and bool(targets))
         act_paste.triggered.connect(self._paste_edits)
-        act_apply = menu.addAction("Apply edits to selected…")
-        act_apply.setEnabled(self._path is not None)
-        act_apply.triggered.connect(self._apply_to_selected)
         act_reveal = menu.addAction(icon("folder-open"), "Show in file manager")
         act_reveal.setEnabled(item is not None)
         if item is not None:
@@ -1242,21 +1233,6 @@ class MainWindow(QMainWindow):
         if ok < total:
             msg += f"; {total - ok} failed"
         return msg
-
-    def _apply_to_selected(self) -> None:
-        """Push the current image's edits onto every other selected image."""
-        if self._path is None:
-            return
-        targets = [t for t in self._list.selected_paths() if t != self._path]
-        if not targets:
-            self.statusBar().showMessage(
-                "apply to selected: select other images first", 5000
-            )
-            return
-        ok = self._apply_edits_to_targets(targets, self._edits)
-        self.statusBar().showMessage(
-            self._count_message(ok, len(targets), "applied edits to"), 6000
-        )
 
     # -- auto white balance and hold-to-compare --------------------------------
     def _apply_auto_wb(self) -> None:

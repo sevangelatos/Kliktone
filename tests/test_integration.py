@@ -582,28 +582,6 @@ def _capture_summaries(win) -> list:
     return captured
 
 
-def test_apply_to_selected_skips_current_and_undo_per_target(qapp):
-    win, d = _window_with(
-        qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None), "c.jpg": (80, 60, None)}
-    )
-    win._list.select_row(0)
-    assert _wait(lambda: win._path is not None)
-    win._act_ev_plus.trigger()
-    assert _wait(lambda: load_sidecar(d / "a.jpg")[0].exposure_ev > 0)
-    for row in (1, 2):  # keep row 0 selected: selection includes the current image
-        win._list.item(row).setSelected(True)
-    win._act_apply_sel.trigger()
-    QApplication.processEvents()
-    pushed = load_sidecar(d / "a.jpg")[0]
-    assert load_sidecar(d / "b.jpg")[0] == pushed
-    assert load_sidecar(d / "c.jpg")[0] == pushed
-    # the current image is skipped: apply adds no undo entry on its stack
-    # (seed + the ev_plus push only)
-    assert len(win._stacks[str(d / "a.jpg")]._items) == 2
-    assert win._stacks[str(d / "b.jpg")].can_undo
-    assert win._stacks[str(d / "c.jpg")].can_undo
-
-
 def test_batch_reset_clears_selection_with_per_target_undo(qapp):
     win, d = _window_with(
         qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None), "c.jpg": (80, 60, None)}

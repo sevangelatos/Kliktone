@@ -394,7 +394,6 @@ EXPECTED_SHORTCUTS = {
     "_act_open": ["Ctrl+O"],
     "_act_export": ["Ctrl+E"],
     "_act_export_sel": ["Ctrl+Shift+E"],
-    "_act_apply_sel": ["Ctrl+Shift+V"],
     "_act_auto_wb": ["A"],
     "_act_quit": ["Ctrl+Q"],
     "_act_undo": ["Ctrl+Z"],
@@ -839,19 +838,21 @@ def test_favorite_survives_edit_commit_and_reset(qapp, tmp_path):
     assert raw["favorite"] is True, "reset edits keeps the favorite"
 
 
-def test_apply_to_selected_keeps_favorites_consistent(qapp, tmp_path):
-    # Regression: apply-to-selected read the favorite from the sidecar for
-    # stack-less targets but from the list's in-memory set for targets with
-    # a stack, so an externally changed star was honored for one target and
-    # clobbered for another in the same batch. The list's set is the single
-    # source: every target keeps the set's value.
+def test_paste_edits_keeps_favorites_consistent(qapp, tmp_path):
+    # Regression: batch edit operations read the favorite from the sidecar
+    # for stack-less targets but from the list's in-memory set for targets
+    # with a stack, so an externally changed star was honored for one target
+    # and clobbered for another in the same batch. The list's set is the
+    # single source: every target keeps the set's value. Paste exercises
+    # _apply_edits_to_targets with mixed stack/no-stack targets.
     from kliktone.sidecar import load_full
 
     win = _window3(qapp, tmp_path)
     b, c = tmp_path / "b.jpg", tmp_path / "c.jpg"
     win._list.select_row(0)  # current: a
+    win._act_copy.trigger()
     win._list.item(1).setSelected(True)  # selected {a, b}
-    win._act_apply_sel.trigger()  # b gets a stack; c stays stack-less
+    win._act_paste.trigger()  # b gets a stack; c stays stack-less
     assert str(b) in win._stacks and str(c) not in win._stacks
 
     # an external tool stars both sidecars; the list's set does not know
@@ -863,7 +864,7 @@ def test_apply_to_selected_keeps_favorites_consistent(qapp, tmp_path):
     win._list.select_row(0)  # current: a; selected {a, b, c}
     win._list.item(1).setSelected(True)
     win._list.item(2).setSelected(True)
-    win._act_apply_sel.trigger()  # targets [b, c]: b has a stack, c does not
+    win._act_paste.trigger()  # targets [a, b, c]: a, b have stacks, c does not
 
     assert load_full(b)[1] is False
     assert load_full(c)[1] is False
@@ -1421,7 +1422,6 @@ def test_marker_recomposes_after_eviction_on_every_mutation_path(qapp, tmp_path)
     win._list.clearSelection()
     win._list.item(0).setSelected(True)
     win._list.item(1).setSelected(True)
-    mutate_and_expect("apply_sel", win._act_apply_sel.trigger, True)
     mutate_and_expect("reset", win._act_reset.trigger, False)
     mutate_and_expect("auto_wb", win._act_auto_wb.trigger, True)
     win.close()
