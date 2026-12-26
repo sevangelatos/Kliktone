@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from kliktone import exifinfo, rotate
+from kliktone import exporter, exifinfo, rotate
 from kliktone.pipeline import load_jpeg
 
 REAL_PHOTO = Path("/home/spiros/tmp/Catalonia/DSC_9779.JPG")
@@ -33,6 +33,9 @@ def _pixels_hash(path: Path) -> str:
     return hashlib.sha256(load_jpeg(path).tobytes()).hexdigest()
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_orientation_composition_table(tmp_path):
     p = _jpeg(tmp_path / "a.jpg")
     assert rotate.current_orientation(p) == 1  # no tag reads as 1
@@ -54,6 +57,9 @@ def test_orientation_composition_table(tmp_path):
     assert seen == [6, 3, 8, 1]
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_orientation_8_composes_per_group_product(tmp_path):
     p = _jpeg(tmp_path / "o8.jpg")
     subprocess.run(
@@ -76,6 +82,11 @@ def test_rotate_failure_leaves_file_untouched(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows does not enforce read-only directories via chmod")
+# Without exiftool the missing-binary error short-circuits before the
+# read-only directory is ever reached, so the test would pass vacuously.
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_rotate_readonly_dir_fails(tmp_path):
     p = _jpeg(tmp_path / "ro.jpg")
     before = p.read_bytes()

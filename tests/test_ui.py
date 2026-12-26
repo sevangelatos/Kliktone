@@ -21,7 +21,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt, QRect, QSettings, QSize, QEvent
 from PySide6.QtGui import QColor, QImage, QIcon, QPainter, QPalette, QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
-from kliktone import external_editor
+from kliktone import exporter, external_editor
 from kliktone.icons import available_icons, icon, refresh as icons_refresh
 from kliktone.imagelist import SORT_BY_FILENAME_KEY, _STAR_FILLED, sort_by_filename_enabled, ImageList
 from kliktone.mainwindow import MainWindow
@@ -684,6 +684,9 @@ def _export_opts(dst):
     }
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_progress_widgets_track_and_cancel(qapp, tmp_path, monkeypatch):
     win = _window3(qapp, tmp_path)
     summaries = []
@@ -711,6 +714,9 @@ def test_export_progress_widgets_track_and_cancel(qapp, tmp_path, monkeypatch):
     assert not win._export_cancel.isVisible()
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_cancel_with_empty_queue_finishes_and_hides(qapp, tmp_path, monkeypatch):
     win = _window3(qapp, tmp_path)
     monkeypatch.setattr(
@@ -981,6 +987,9 @@ def test_protect_check_state_follows_image(qapp, tmp_path):
     assert win._act_protect.isChecked()
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_protected_export_differs_in_highlights(qapp, tmp_path, monkeypatch):
     from PIL import Image as PILImage
 
@@ -1000,6 +1009,9 @@ def test_protected_export_differs_in_highlights(qapp, tmp_path, monkeypatch):
     assert np.abs(a - b).max() > 8
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_all_scope_snapshots_at_click(qapp, tmp_path, monkeypatch):
     from kliktone import exporter as exporter_mod
     from kliktone.exportdialog import ExportDialog
@@ -1231,6 +1243,11 @@ def _write_capture_jpeg(path, when: str | None):
         )
 
 
+# The fixture writes EXIF capture times with exiftool, and the expected
+# capture-time reshuffle can never land without the binary.
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_sort_capture_time_default_and_toggle(qapp, tmp_path):
     _write_capture_jpeg(tmp_path / "b.jpg", "2020:01:01 10:00:00")
     _write_capture_jpeg(tmp_path / "a.jpg", "2021:01:01 10:00:00")
@@ -1261,6 +1278,9 @@ def test_sort_capture_time_default_and_toggle(qapp, tmp_path):
     assert sort_by_filename_enabled() is False
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_sort_batch_matches_per_file_and_falls_back(qapp, tmp_path, monkeypatch):
     from kliktone import exporter
 
@@ -1453,6 +1473,9 @@ def test_stale_thumb_decode_is_dropped(qapp, tmp_path):
     win.close()
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_rotate_reloads_preview_and_refreshes_thumb(qapp, tmp_path):
     from kliktone import rotate as rot_mod
 

@@ -339,6 +339,9 @@ def test_vanished_dir_edit_reports_status(qapp):
     assert "sidecar" in win.statusBar().currentMessage()
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_while_picker_armed(qapp, monkeypatch):
     import tempfile
 
@@ -545,6 +548,9 @@ def test_dialog_passthrough_persists_on_accept(qapp):
     _reset_passthrough_setting()
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_into_scan_dir_refreshes_list(qapp):
     win, d = _window_with(qapp, {"a.jpg": (300, 200, None)})
     _select_first(win)
@@ -602,6 +608,9 @@ def test_batch_reset_clears_selection_with_per_target_undo(qapp):
         assert win._stacks[str(d / name)].can_undo
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_batch_passthrough_mixed(qapp, tmp_path):
     # Unedited a.jpg copies byte-for-byte; edited b.jpg re-encodes.
     win, d = _window_with(qapp, {"a.jpg": (160, 120, None), "b.jpg": (160, 120, None)})
@@ -619,6 +628,9 @@ def test_export_batch_passthrough_mixed(qapp, tmp_path):
     assert (dst / "b.jpg").read_bytes() != (d / "b.jpg").read_bytes()
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_selected_corrupt_file_summarised(qapp, tmp_path):
     win, d = _window_with(qapp, {"a.jpg": (80, 60, None), "b.jpg": (80, 60, None)})
     bad = d / "bad.jpg"
@@ -635,6 +647,9 @@ def test_export_selected_corrupt_file_summarised(qapp, tmp_path):
     assert report["failures"][0][0] == "bad.jpg"
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_selected_concurrency_never_exceeds_eight(qapp, tmp_path, monkeypatch):
     import threading
 
@@ -665,6 +680,9 @@ def test_export_selected_concurrency_never_exceeds_eight(qapp, tmp_path, monkeyp
     assert summaries[0]["failures"] == []
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_actions_disabled_during_job(qapp, tmp_path, monkeypatch):
     import threading
 
@@ -692,6 +710,9 @@ def test_export_actions_disabled_during_job(qapp, tmp_path, monkeypatch):
     assert win._act_export_sel.isEnabled()
 
 
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
+)
 def test_export_selected_iterates_list_order_with_progress(qapp, tmp_path, monkeypatch):
     files = {f"{i}.jpg": (40, 30, None) for i in range(4)}
     win, d = _window_with(qapp, files)
@@ -726,6 +747,9 @@ REAL_LIB = Path("/home/spiros/tmp/Catalonia")
 
 @pytest.mark.skipif(
     not (REAL_LIB / "DSC_9779.JPG").exists(), reason="real library not present"
+)
+@pytest.mark.skipif(
+    not exporter.exiftool_available(), reason="exiftool not installed"
 )
 def test_export_live_three_files_metadata_and_orientation_baked(qapp, tmp_path):
     srcs = sorted(REAL_LIB.glob("DSC_*.JPG"))[:3]
